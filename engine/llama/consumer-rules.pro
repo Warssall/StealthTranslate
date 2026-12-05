@@ -1,0 +1,2 @@
+-keep class com.stealthtranslate.engine.llama.LlamaNative { *; }
+-keep class com.stealthtranslate.engine.llama.LlamaNativeException { *; }

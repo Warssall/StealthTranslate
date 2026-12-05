@@ -1,0 +1,5 @@
+JNI_OnLoad;
+Java_com_stealthtranslate_engine_bergamot_BergamotNative_*;
+{
+    local: *;
+};

@@ -12,7 +12,9 @@ captures/
 local.properties
 
 # Native third-party sources (fetched by scripts/prepare-native.sh, not vendored)
-third_party/
+third_party/*
+# llama.cpp is tracked as a git submodule (pinned tag)
+!third_party/llama.cpp
 
 # Signing material — never commit
 *.keystore

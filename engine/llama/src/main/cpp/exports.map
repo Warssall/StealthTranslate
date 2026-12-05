@@ -1,0 +1,5 @@
+JNI_OnLoad;
+Java_com_stealthtranslate_engine_llama_LlamaNative_*;
+{
+    local: *;
+};
