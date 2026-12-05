@@ -17,6 +17,10 @@ dependencyResolutionManagement {
     repositories {
         google()
         mavenCentral()
+        // Tesseract4Android (cz.adaptech) is published on JitPack only.
+        // Build-time repository: no runtime network use, Offline APK still
+        // ships without the INTERNET permission.
+        maven("https://jitpack.io")
     }
 }
 
