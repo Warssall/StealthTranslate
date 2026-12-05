@@ -46,6 +46,8 @@ import com.stealthtranslate.engine.remote.Providers
 import com.stealthtranslate.engine.remote.RemoteEngine
 import com.stealthtranslate.engine.remote.RemoteProvider
 import com.stealthtranslate.engine.remote.RemoteProviderConfig
+import com.stealthtranslate.ocr.Tessdata
+import com.stealthtranslate.speech.TurnDetector
 import com.stealthtranslate.documents.DocumentPipeline
 import com.stealthtranslate.documents.DocumentPipelineException
 import com.stealthtranslate.documents.HtmlCodec
@@ -102,6 +104,7 @@ fun main() {
     remoteTests()
     modelManagerTests()
     documentTests()
+    ocrSpeechTests()
 
     println()
     println("passed=$passed failed=${failures.size}")
@@ -1393,5 +1396,139 @@ private fun documentTests() {
             assertTrue(rebuilt.bytes.isNotEmpty(), "$name rebuilt")
             assertEquals(extracted.units.size, rebuilt.replacedUnits, "$name replaced")
         }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// ocr + speech (pure logic)
+// ---------------------------------------------------------------------------
+
+private fun ocrSpeechTests() {
+    println("== ocr/speech ==")
+
+    check("tess language mapping covers priority languages") {
+        val priority = listOf("en", "es", "ca", "gl", "eu", "la", "pt", "fr", "de", "it", "ru", "zh", "ja", "ar")
+        for (iso in priority) {
+            val code = Tessdata.tessCodeFor(iso)
+            assertTrue(code != null && code.matches(Regex("[a-z_]{3,16}")), "no tess code for $iso (got $code)")
+        }
+        assertEquals("spa", Tessdata.tessCodeFor("es"))
+        assertEquals("cat", Tessdata.tessCodeFor("ca"))
+        assertEquals("eus", Tessdata.tessCodeFor("eu"))
+        assertEquals("lat", Tessdata.tessCodeFor("la"))
+        assertEquals("chi_sim", Tessdata.tessCodeFor("zh"))
+        assertEquals("eng", Tessdata.tessCodeFor(Languages.ENGLISH))
+        assertEquals(null, Tessdata.tessCodeFor("xx"))
+    }
+
+    check("traineddata import validates, hashes and installs") {
+        val root = Files.createTempDirectory("st-tess").toFile()
+        // Fake traineddata: >=10 KB with printable magic header.
+        val payload = "tessdata_fast_v1.0 header padding".toByteArray() + ByteArray(20_000) { 65 }
+        val sha = java.security.MessageDigest.getInstance("SHA-256")
+            .digest(payload).joinToString("") { "%02x".format(it) }
+
+        val code = Tessdata.importTrainedData(root, "spa.traineddata", payload, sha)
+        assertEquals("spa", code)
+        assertTrue(Tessdata.isInstalled(root, "spa"), "installed")
+        assertTrue(Tessdata.installedLanguages(root).contains("spa"), "listed")
+        assertEquals(root.absolutePath, Tessdata.datapathOrNull(root), "tesseract datapath")
+
+        // Wrong digest refuses.
+        var threw: Tessdata.ImportException? = null
+        try {
+            Tessdata.importTrainedData(root, "cat.traineddata", payload, "0".repeat(64))
+        } catch (e: Tessdata.ImportException) { threw = e }
+        assertTrue(threw?.message?.contains("SHA-256") == true, "digest enforced: $threw")
+        assertTrue(!Tessdata.isInstalled(root, "cat"), "nothing installed on failure")
+
+        // Wrong extension / tiny file / bad magic refuse.
+        threw = null
+        try { Tessdata.importTrainedData(root, "model.bin", payload, null) } catch (e: Tessdata.ImportException) { threw = e }
+        assertEquals("not a .traineddata file: model.bin", threw?.message)
+        threw = null
+        try { Tessdata.importTrainedData(root, "eng.traineddata", ByteArray(100), null) } catch (e: Tessdata.ImportException) { threw = e }
+        assertTrue(threw?.message?.contains("too small") == true, threw?.message ?: "no exception")
+        val binary = ByteArray(20_000) { (it % 4).toByte() } // non-printable header
+        binary[0] = 0; binary[1] = 1; binary[2] = 2
+        threw = null
+        try { Tessdata.importTrainedData(root, "eng.traineddata", binary, null) } catch (e: Tessdata.ImportException) { threw = e }
+        assertTrue(threw?.message?.contains("bad header") == true, threw?.message ?: "no exception")
+
+        // Empty root -> datapath null (engine reports NotInstalled).
+        val empty = Files.createTempDirectory("st-tess0").toFile()
+        assertEquals(null, Tessdata.datapathOrNull(empty))
+    }
+
+    check("turn detector: basic endpointing") {
+        val d = TurnDetector(silenceEndMs = 700, minUtteranceMs = 300)
+        var now = 0L
+        d.onSpeechLevel(now, 0.2)
+        d.onPartial(now + 100)
+        assertTrue(d.drainEvents().contains(TurnDetector.Event.START_OF_UTTERANCE), "start emitted")
+        d.onFinal("hola", now + 400)
+        // Too soon after final -> no end yet.
+        d.onSilenceTick(now + 500, silenceMs = 200)
+        assertTrue(d.drainEvents().isEmpty(), "no premature end")
+        // Silence long enough -> end with final text retained.
+        d.onSilenceTick(now + 1_400, silenceMs = 900)
+        val events = d.drainEvents()
+        assertTrue(events.contains(TurnDetector.Event.END_OF_UTTERANCE), "end emitted: $events")
+        assertEquals("hola", d.lastFinal())
+        assertEquals(TurnDetector.State.IDLE, d.state)
+        // Further silence while idle is ignored.
+        d.onSilenceTick(now + 2_000, 2_000)
+        assertTrue(d.drainEvents().isEmpty(), "idle stays quiet")
+    }
+
+    check("turn detector: rejects utterances shorter than minimum") {
+        val d = TurnDetector(silenceEndMs = 500, minUtteranceMs = 300)
+        d.onSpeechLevel(0, 0.3)
+        d.onFinal("ah", 100) // 100 ms utterance
+        d.onSilenceTick(800, 700)
+        assertTrue(d.drainEvents().isEmpty(), "too short -> no end")
+        // Content must exist: final without text never ends.
+        val d2 = TurnDetector(silenceEndMs = 100, minUtteranceMs = 0)
+        d2.onSpeechLevel(0, 0.3)
+        d2.onFinal("   ", 400)
+        d2.onSilenceTick(900, 800)
+        assertTrue(d2.drainEvents().isEmpty(), "empty final -> no end")
+    }
+
+    check("turn detector: speech resumes after a candidate (false endpoint avoided)") {
+        val d = TurnDetector(silenceEndMs = 700, minUtteranceMs = 300)
+        d.onSpeechLevel(0, 0.2)
+        d.onFinal("uno", 400)
+        d.onSilenceTick(900, 400) // not yet
+        d.onPartial(1_000) // user keeps talking -> back to SPEECH
+        assertEquals(TurnDetector.State.SPEECH, d.state)
+        d.onFinal("uno dos", 1_500)
+        d.onSilenceTick(2_400, 900)
+        assertTrue(d.drainEvents().contains(TurnDetector.Event.END_OF_UTTERANCE), "ends after real pause")
+        assertEquals("uno dos", d.lastFinal())
+    }
+
+    check("turn detector: max duration drops empty utterance and resets") {
+        val d = TurnDetector(silenceEndMs = 700, minUtteranceMs = 300, maxUtteranceMs = 2_000)
+        d.onSpeechLevel(0, 0.5)
+        d.onPartial(500)
+        // No final ever arrives; at >2 s the utterance is dropped silently.
+        d.onSpeechLevel(2_100, 0.0)
+        d.onSilenceTick(2_100, 0)
+        assertEquals(TurnDetector.State.IDLE, d.state, "dropped")
+        assertTrue(d.drainEvents().none { it == TurnDetector.Event.END_OF_UTTERANCE }, "no spurious end")
+        // And a fresh utterance can start afterwards.
+        d.onSpeechLevel(3_000, 0.4)
+        assertEquals(TurnDetector.State.SPEECH, d.state, "restarts")
+    }
+
+    check("turn detector: reset clears state") {
+        val d = TurnDetector()
+        d.onSpeechLevel(0, 0.3)
+        d.onFinal("text", 400)
+        d.reset()
+        assertEquals(TurnDetector.State.IDLE, d.state)
+        assertEquals("", d.lastFinal())
+        assertTrue(d.drainEvents().isEmpty(), "no leftover events")
     }
 }

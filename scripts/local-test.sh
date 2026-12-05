@@ -38,6 +38,8 @@ set +e
   "$ROOT/engine/remote/src/main/kotlin" \
   "$ROOT/modelmanager/src/main/kotlin" \
   "$ROOT/documents/src/main/kotlin" \
+  "$ROOT/ocr/src/main/kotlin/com/stealthtranslate/ocr/Tessdata.kt" \
+  "$ROOT/speech/src/main/kotlin/com/stealthtranslate/speech/TurnDetector.kt" \
   "$ROOT/tools/local-tests" \
   -d "$OUT" 2>&1 | grep -v '^warning:'
 rc=${PIPESTATUS[0]}
