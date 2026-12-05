@@ -29,7 +29,16 @@ jobs:
           echo "KOTLINC=$HOME/kotlin/kotlinc/bin/kotlinc" >> "$GITHUB_ENV"
 
       - name: Run pure-module test suite
-        run: bash ./scripts/local-test.sh
+        run: |
+          set +e
+          bash ./scripts/local-test.sh > /tmp/jvm.log 2>&1
+          rc=$?
+          set -e
+          tail -40 /tmp/jvm.log
+          if [ "$rc" -ne 0 ]; then
+            echo "::error title=jvm-tests::local-test.sh failed rc=$rc :: $(tail -c 1800 /tmp/jvm.log | tr '\n' '|')"
+            exit "$rc"
+          fi
 
   android-build:
     name: Android build (Offline + Hybrid APKs)
@@ -68,7 +77,16 @@ jobs:
             "cmake;3.31.6" >/dev/null
 
       - name: Prepare Mozilla Bergamot native sources
-        run: bash scripts/prepare-native.sh
+        run: |
+          set +e
+          bash -x scripts/prepare-native.sh > /tmp/prepare.log 2>&1
+          rc=$?
+          set -e
+          tail -40 /tmp/prepare.log
+          if [ "$rc" -ne 0 ]; then
+            echo "::error title=prepare-native::prepare-native.sh failed rc=$rc :: $(tail -c 1800 /tmp/prepare.log | tr '\n' '|')"
+            exit "$rc"
+          fi
 
       - name: Gradle build (unit tests + both flavor APKs)
         run: |
