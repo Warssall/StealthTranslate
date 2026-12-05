@@ -1,0 +1,4 @@
+-keep class com.stealthtranslate.** { *; }
+-keep class org.vosk.** { *; }
+-keep class cz.adaptech.tesseract4android.** { *; }
+-dontwarn org.vosk.**

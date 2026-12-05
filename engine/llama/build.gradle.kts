@@ -12,6 +12,7 @@ val llamaDir = rootProject.layout.projectDirectory.dir("third_party/llama.cpp").
 android {
     namespace = "com.stealthtranslate.engine.llama"
     compileSdk = 36
+    ndkVersion = libs.versions.ndk.get()
 
     defaultConfig {
         minSdk = 28

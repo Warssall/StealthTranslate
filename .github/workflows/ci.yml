@@ -1,0 +1,83 @@
+name: CI
+
+on:
+  push:
+    branches: [main, "arena/**"]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  jvm-tests:
+    name: Pure-Kotlin tests (local-test.sh)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Run pure-module test suite
+        run: bash ./scripts/local-test.sh
+
+  android-build:
+    name: Android build (Offline + Hybrid APKs)
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install pinned NDK and CMake
+        run: |
+          yes | sdkmanager --licenses >/dev/null || true
+          sdkmanager \
+            "platforms;android-36" \
+            "build-tools;36.0.0" \
+            "ndk;29.0.13113456" \
+            "cmake;3.31.6" >/dev/null
+
+      - name: Prepare Mozilla Bergamot native sources
+        run: bash scripts/prepare-native.sh
+
+      - name: Gradle build (unit tests + both flavor APKs)
+        run: |
+          ./gradlew --no-daemon \
+            :core:model:test :core:json:test :core:langdetect:test \
+            :core:domain:test :core:text:test :core:security:test :core:data:test \
+            :engine:router:test :engine:remote:test :modelmanager:test :documents:test \
+            assembleOfflineDebug assembleHybridDebug
+
+      - name: Collect APKs and SHA-256 hashes
+        run: |
+          mkdir -p dist
+          find app/build/outputs/apk -name "*.apk" -exec cp {} dist/ \;
+          cd dist
+          sha256sum *.apk > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Upload APKs
+        uses: actions/upload-artifact@v4
+        with:
+          name: stealthtranslate-apks
+          path: dist/
+          if-no-files-found: error
+
+      - name: Upload test reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-test-reports
+          path: "**/build/reports/tests/"
+          if-no-files-found: ignore
