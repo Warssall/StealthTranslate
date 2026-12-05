@@ -69,21 +69,18 @@ jobs:
 
       - name: Install pinned SDK packages, NDK and CMake
         run: |
-          set +e
           yes | sdkmanager --licenses >/dev/null 2>&1 || true
-          sdkmanager --list_installed
-          sdkmanager \
-            "platforms;android-37" \
-            "build-tools;36.0.0" \
-            "ndk;29.0.13113456" \
-            "cmake;3.31.6" > /tmp/sdk.log 2>&1
-          rc=$?
-          set -e
-          tail -30 /tmp/sdk.log
-          if [ "$rc" -ne 0 ]; then
-            echo "::error title=sdkmanager::rc=$rc :: $(tail -c 1800 /tmp/sdk.log | tr '\n' '|')"
-            exit "$rc"
-          fi
+          failed=0
+          for pkg in "platforms;android-37" "build-tools;36.0.0" "ndk;29.0.13113456" "cmake;3.31.6"; do
+            echo ">> installing $pkg"
+            if ! sdkmanager "$pkg" > "/tmp/sdkpkg.log" 2>&1; then
+              rc=$?
+              echo "::error title=sdk-$pkg::rc=$rc :: $(tr '\r' '\n' < /tmp/sdkpkg.log | grep -v '^$' | tail -c 1600)"
+              failed=1
+            fi
+          done
+          sdkmanager --list_installed || true
+          exit "$failed"
 
       - name: Remove host Fortran compiler (never needed; probes break CMake)
         run: sudo apt-get -y remove 'gfortran*' 2>/dev/null || true
