@@ -30,6 +30,8 @@ android {
                     "-DLLAMA_BUILD_EXAMPLES=OFF",
                     "-DLLAMA_OPENSSL=OFF",
                     "-DBUILD_SHARED_LIBS=OFF",
+                    "-DCMAKE_DISABLE_FIND_PACKAGE_BLAS=ON",
+                    "-DCMAKE_DISABLE_FIND_PACKAGE_LAPACK=ON",
                 )
             }
         }

@@ -33,6 +33,8 @@ android {
                     "-DMOZILLA_SOURCE=${mozillaSource.absolutePath}",
                     "-DMOZILLA_PCRE_SOURCE=${pcreSource.absolutePath}",
                     "-DCMAKE_POLICY_VERSION_MINIMUM=3.5",
+                    "-DCMAKE_DISABLE_FIND_PACKAGE_BLAS=ON",
+                    "-DCMAKE_DISABLE_FIND_PACKAGE_LAPACK=ON",
                 )
             }
         }

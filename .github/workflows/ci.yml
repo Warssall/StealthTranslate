@@ -76,6 +76,9 @@ jobs:
             "ndk;29.0.13113456" \
             "cmake;3.31.6" >/dev/null
 
+      - name: Remove host Fortran compiler (never needed; probes break CMake)
+        run: sudo apt-get -y remove 'gfortran*' 2>/dev/null || true
+
       - name: Prepare Mozilla Bergamot native sources
         run: |
           set +e
@@ -100,8 +103,9 @@ jobs:
           set -e
           tail -60 /tmp/gradle.log
           if [ "$rc" -ne 0 ]; then
-            ERRS=$(grep -E "^e: |What went wrong|Execution failed|error:|Caused by" /tmp/gradle.log | head -30 | tr '\n' '|')
-            echo "::error title=gradle::rc=$rc :: $ERRS :: $(tail -c 2000 /tmp/gradle.log | tr '\n' '|')"
+            ERRS=$(grep -E "CMake Error|error:|Error while executing|^e: |What went wrong|Execution failed|Caused by" /tmp/gradle.log | head -40 | tr '\n' '|')
+            CTX=$(grep -n -B3 -A10 "CMake Error" /tmp/gradle.log | head -80 | tr '\n' '|')
+            echo "::error title=gradle::rc=$rc :: $ERRS :: CTX=$CTX :: $(tail -c 1500 /tmp/gradle.log | tr '\n' '|')"
             exit "$rc"
           fi
 
