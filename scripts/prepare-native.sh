@@ -15,7 +15,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 THIRD="$ROOT/third_party"
 MOZILLA_COMMIT="8eada038fd45bbf6fa58a412b22f80c79887fabc"
-PCRE2_TAG="v10.49"
+PCRE2_TAG="pcre2-10.49"
 PATCH_DIR="$ROOT/engine/bergamot/src/main/cpp/patches"
 ASSETS="$ROOT/engine/bergamot/src/main/assets/bergamot/prefixes"
 

@@ -46,12 +46,9 @@ include(":speech")
 include(":documents")
 include(":modelmanager")
 
-// Features
-include(":features:translator")
-include(":features:conversation")
-include(":features:documents")
-include(":features:library")
-include(":features:settings")
+// UI features live as packages inside :app (app/screens/*) — they are
+// Compose-only and share the Activity, so a separate Gradle module would
+// only add build overhead without isolation benefits.
 
 // Application
 include(":app")

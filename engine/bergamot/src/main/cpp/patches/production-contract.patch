@@ -63,7 +63,7 @@ diff --git a/inference/src/translator/response_builder.cpp b/inference/src/trans
 diff --git a/inference/marian-fork/src/common/logging.cpp b/inference/marian-fork/src/common/logging.cpp
 --- a/inference/marian-fork/src/common/logging.cpp
 +++ b/inference/marian-fork/src/common/logging.cpp
-@@ -25,6 +25,9 @@
+@@ -25,5 +25,8 @@
                                                     const std::vector<std::string>& files,
                                                     bool quiet) {
 +#ifdef __ANDROID__
@@ -72,7 +72,7 @@ diff --git a/inference/marian-fork/src/common/logging.cpp b/inference/marian-for
    std::vector<spdlog::sink_ptr> sinks;
  
    auto stderr_sink = spdlog::sinks::stderr_sink_mt::instance();
-@@ -105,7 +108,9 @@
+@@ -105,6 +108,8 @@
      tzset();
    }
  
@@ -164,7 +164,7 @@ diff --git a/inference/src/translator/aligned.h b/inference/src/translator/align
  #ifdef _MSC_VER
        mem_ = static_cast<T*>(_aligned_malloc(size * sizeof(T), alignment));
        if (!mem_) {
-@@ -34,13 +38,10 @@
+@@ -34,11 +38,8 @@
        }
  #else
 -      if (posix_memalign(reinterpret_cast<void **>(&mem_), alignment, size * sizeof(T))) {

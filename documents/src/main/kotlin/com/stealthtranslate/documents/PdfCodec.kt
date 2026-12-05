@@ -72,20 +72,30 @@ object PdfCodec {
         return tryInflate(raw, nowrap = true)
     }
 
-    private fun tryInflate(raw: ByteArray, nowrap: Boolean): ByteArray? = try {
-        val inflater = java.util.zip.Inflater(nowrap)
-        val input = InflaterInputStream(ByteArrayInputStream(raw), inflater)
-        val out = ByteArrayOutputStream()
-        val buf = ByteArray(8192)
-        while (true) {
-            val n = input.read(buf)
-            if (n < 0) break
-            out.write(buf, 0, n)
-            if (out.size() > 32 * 1024 * 1024) return null
+    private fun tryInflate(raw: ByteArray, nowrap: Boolean): ByteArray? {
+        return try {
+            val inflater = java.util.zip.Inflater(nowrap)
+            val input = InflaterInputStream(ByteArrayInputStream(raw), inflater)
+            val out = ByteArrayOutputStream()
+            val buf = ByteArray(8192)
+            var overflow = false
+            while (true) {
+                val n = input.read(buf)
+                if (n < 0) break
+                out.write(buf, 0, n)
+                if (out.size() > 32 * 1024 * 1024) {
+                    overflow = true
+                    break
+                }
+            }
+            when {
+                overflow -> null
+                inflater.finished() -> out.toByteArray()
+                else -> null
+            }
+        } catch (_: Exception) {
+            null
         }
-        if (inflater.finished()) out.toByteArray() else null
-    } catch (_: Exception) {
-        null
     }
 
     /** Parses a decoded content stream into newline-separated text. */

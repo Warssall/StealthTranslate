@@ -1,7 +1,7 @@
 diff --git a/inference/marian-fork/src/CMakeLists.txt b/inference/marian-fork/src/CMakeLists.txt
 --- a/inference/marian-fork/src/CMakeLists.txt
 +++ b/inference/marian-fork/src/CMakeLists.txt
-@@ -135,32 +135,7 @@
+@@ -135,31 +135,7 @@
 -# Generate git_revision.h to reflect current git revision information
 -# [https://stackoverflow.com/questions/1435953/how-can-i-pass-git-sha1-to-compiler-as-definition-using-cmake]
 -# Git updates .git/logs/HEAD file whenever you pull or commit something.
@@ -41,7 +41,7 @@ diff --git a/inference/marian-fork/src/CMakeLists.txt b/inference/marian-fork/sr
 diff --git a/inference/cmake/GetVersionFromFile.cmake b/inference/cmake/GetVersionFromFile.cmake
 --- a/inference/cmake/GetVersionFromFile.cmake
 +++ b/inference/cmake/GetVersionFromFile.cmake
-@@ -21,12 +21,8 @@
+@@ -21,9 +21,6 @@
 -# Get current commit SHA from git
 -execute_process(COMMAND ${GIT_EXECUTABLE} rev-parse --short HEAD
 -  WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
@@ -56,7 +56,7 @@ diff --git a/inference/cmake/GetVersionFromFile.cmake b/inference/cmake/GetVersi
 diff --git a/inference/marian-fork/cmake/GetVersionFromFile.cmake b/inference/marian-fork/cmake/GetVersionFromFile.cmake
 --- a/inference/marian-fork/cmake/GetVersionFromFile.cmake
 +++ b/inference/marian-fork/cmake/GetVersionFromFile.cmake
-@@ -21,12 +21,8 @@
+@@ -21,9 +21,6 @@
 -# Get current commit SHA from git
 -execute_process(COMMAND ${GIT_EXECUTABLE} rev-parse --short HEAD
 -  WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}

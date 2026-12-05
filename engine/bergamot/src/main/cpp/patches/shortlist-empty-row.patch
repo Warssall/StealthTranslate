@@ -1,7 +1,7 @@
 diff --git a/inference/marian-fork/src/data/shortlist.cpp b/inference/marian-fork/src/data/shortlist.cpp
 --- a/inference/marian-fork/src/data/shortlist.cpp
 +++ b/inference/marian-fork/src/data/shortlist.cpp
-@@ -157,11 +157,14 @@
+@@ -157,10 +157,13 @@
  void BinaryShortlistGenerator::contentCheck() {
    bool failFlag = 0;
 -  // The offset table has to be within the size of shortlists.

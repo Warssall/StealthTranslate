@@ -8,7 +8,7 @@ diff --git a/inference/src/translator/byte_array_util.cpp b/inference/src/transl
  
  #include <cstdlib>
  #include <memory>
-@@ -34,66 +36,45 @@
+@@ -34,49 +36,39 @@
  bool validateBinaryModel(const AlignedMemory& model, uint64_t fileSize) {
 -  const void* current = model.begin();
 -  uint64_t memoryNeeded =
@@ -95,7 +95,7 @@ diff --git a/inference/src/translator/byte_array_util.cpp b/inference/src/transl
 +  }
 +  return position <= fileSize;
  }
-@@ -107,7 +88,7 @@
+@@ -107,5 +88,5 @@
    AlignedMemory alignedMemory(fileSize, alignment);
    in.read(reinterpret_cast<char*>(alignedMemory.begin()), fileSize);
 -  ABORT_IF(alignedMemory.size() != fileSize, "Error reading file {}", path);
