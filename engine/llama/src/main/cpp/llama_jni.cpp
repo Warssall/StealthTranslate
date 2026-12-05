@@ -241,7 +241,7 @@ Java_com_stealthtranslate_engine_llama_LlamaNative_nativeTranslate(
 
         if (llama_vocab_is_eog(vocab, tok)) break;
 
-        out += common_token_to_piece(o->ctx, tok, /*lstrip=*/false, /*rstrip=*/false);
+        out += common_token_to_piece(o->ctx, tok, /*special=*/true);
         produced++;
 
         if (static_cast<int32_t>(out.size()) > hard_char_limit) break;

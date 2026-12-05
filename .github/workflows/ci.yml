@@ -103,9 +103,10 @@ jobs:
           set -e
           tail -60 /tmp/gradle.log
           if [ "$rc" -ne 0 ]; then
-            ERRS=$(grep -E "CMake Error|error:|Error while executing|^e: |What went wrong|Execution failed|Caused by" /tmp/gradle.log | head -40 | tr '\n' '|')
+            ERRS=$(grep -E "CMake Error|error:|Error while executing|^e: |What went wrong|Execution failed|Caused by|Could not find|Could not resolve|minCompileSdk|requires" /tmp/gradle.log | head -50 | tr '\n' '|')
+            AAR=$(grep -A14 "checkOfflineDebugAarMetadata" /tmp/gradle.log | head -40 | tr '\n' '|')
             CTX=$(grep -n -B3 -A10 "CMake Error" /tmp/gradle.log | head -80 | tr '\n' '|')
-            echo "::error title=gradle::rc=$rc :: $ERRS :: CTX=$CTX :: $(tail -c 1500 /tmp/gradle.log | tr '\n' '|')"
+            echo "::error title=gradle::rc=$rc :: AAR=$AAR :: $ERRS :: CTX=$CTX :: $(tail -c 1000 /tmp/gradle.log | tr '\n' '|')"
             exit "$rc"
           fi
 
