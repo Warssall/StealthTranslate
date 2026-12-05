@@ -9,6 +9,7 @@ plugins {
 android {
     namespace = "com.stealthtranslate.core.ui"
     compileSdk = 37
+    compileSdkMinor = 2
 
     defaultConfig {
         minSdk = 28

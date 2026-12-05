@@ -17,6 +17,7 @@ val pcreSource = thirdPartyDir.resolve("pcre2")
 android {
     namespace = "com.stealthtranslate.engine.bergamot"
     compileSdk = 37
+    compileSdkMinor = 2
     ndkVersion = libs.versions.ndk.get()
 
     defaultConfig {
