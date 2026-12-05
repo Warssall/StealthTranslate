@@ -77,7 +77,7 @@ jobs:
             rc=0
             sdkmanager "$pkg" > "/tmp/sdkpkg.log" 2>&1 || rc=$?
             if [ "$rc" -ne 0 ]; then
-              echo "::error title=sdk-$pkg::rc=$rc :: HEAD=$(tr '\r' '\n' < /tmp/sdkpkg.log | sed '/^[[:space:]]*$/d' | head -c 2500) :: TAIL=$(tr '\r' '\n' < /tmp/sdkpkg.log | sed '/^[[:space:]]*$/d' | tail -c 1500)"
+              echo "::error title=sdk-$pkg::rc=$rc :: LOG=$(tr '\r\n' '||' < /tmp/sdkpkg.log | head -c 4000)"
               failed=1
             fi
           done
