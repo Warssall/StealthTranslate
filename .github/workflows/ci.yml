@@ -70,9 +70,9 @@ jobs:
       - name: Install pinned SDK packages, NDK and CMake
         run: |
           yes | sdkmanager --licenses >/dev/null 2>&1 || true
-          sdkmanager --list 2>/dev/null | grep -m5 "android-37" || echo "::notice title=list::android-37 NOT present in sdkmanager --list"
+          sdkmanager --list 2>/dev/null | grep -m5 "platforms;android-37" || echo "::notice title=list::android-37 NOT present in sdkmanager --list"
           failed=0
-          for pkg in "platforms;android-37" "build-tools;36.0.0" "ndk;29.0.13113456" "cmake;3.31.6"; do
+          for pkg in "platforms;android-37.2" "build-tools;36.0.0" "build-tools;37.0.0" "ndk;29.0.13113456" "cmake;3.31.6"; do
             echo ">> installing $pkg"
             rc=0
             sdkmanager "$pkg" > "/tmp/sdkpkg.log" 2>&1 || rc=$?
