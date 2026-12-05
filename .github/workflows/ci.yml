@@ -70,13 +70,14 @@ jobs:
       - name: Install pinned SDK packages, NDK and CMake
         run: |
           yes | sdkmanager --licenses >/dev/null 2>&1 || true
+          sdkmanager --list 2>/dev/null | grep -m5 "android-37" || echo "::notice title=list::android-37 NOT present in sdkmanager --list"
           failed=0
           for pkg in "platforms;android-37" "build-tools;36.0.0" "ndk;29.0.13113456" "cmake;3.31.6"; do
             echo ">> installing $pkg"
             rc=0
             sdkmanager "$pkg" > "/tmp/sdkpkg.log" 2>&1 || rc=$?
             if [ "$rc" -ne 0 ]; then
-              echo "::error title=sdk-$pkg::rc=$rc :: $(tr '\r' '\n' < /tmp/sdkpkg.log | grep -v '^$' | tail -c 1600)"
+              echo "::error title=sdk-$pkg::rc=$rc :: HEAD=$(tr '\r' '\n' < /tmp/sdkpkg.log | sed '/^[[:space:]]*$/d' | head -c 2500) :: TAIL=$(tr '\r' '\n' < /tmp/sdkpkg.log | sed '/^[[:space:]]*$/d' | tail -c 1500)"
               failed=1
             fi
           done
