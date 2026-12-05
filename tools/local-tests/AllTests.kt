@@ -46,6 +46,10 @@ import com.stealthtranslate.engine.remote.Providers
 import com.stealthtranslate.engine.remote.RemoteEngine
 import com.stealthtranslate.engine.remote.RemoteProvider
 import com.stealthtranslate.engine.remote.RemoteProviderConfig
+import com.stealthtranslate.documents.DocumentPipeline
+import com.stealthtranslate.documents.DocumentPipelineException
+import com.stealthtranslate.documents.HtmlCodec
+import com.stealthtranslate.documents.PdfCodec
 import com.stealthtranslate.modelmanager.Catalog
 import com.stealthtranslate.modelmanager.ModelInstallException
 import com.stealthtranslate.modelmanager.ModelInstaller
@@ -97,6 +101,7 @@ fun main() {
     serviceTests()
     remoteTests()
     modelManagerTests()
+    documentTests()
 
     println()
     println("passed=$passed failed=${failures.size}")
@@ -418,8 +423,18 @@ private fun markdownXmlTests() {
     check("markdown apply preserves syntax") {
         val md = "Hello **world**"
         val spans = MarkdownCodec.extractSpans(md)
-        val out = MarkdownCodec.applyTranslations(md, spans, listOf(spans.map { it.text }.joinToString(" ").replace("Hello", "Hola")))
-        assertTrue(out.contains("**"), out)
+        assertEquals(listOf("Hello", "world"), spans.map { it.text }, spans.toString())
+        val out = MarkdownCodec.applyTranslations(md, spans, listOf("Hola", "mundo"))
+        assertEquals("Hola **mundo**", out)
+    }
+    check("markdown spans are contiguous (offsets exact)") {
+        val md = "Some **bold** text with [a link](https://x.example) here."
+        val spans = MarkdownCodec.extractSpans(md)
+        for (span in spans) {
+            assertEquals(span.text, md.substring(span.start, span.end), "span must match source slice")
+        }
+        assertTrue(spans.any { it.text == "bold" }, spans.toString())
+        assertTrue(spans.any { it.text == "a link" }, spans.toString())
     }
     check("xml scan/write roundtrip") {
         val xml = """<?xml version="1.0"?><w:doc xmlns:w="x"><w:p><w:t xml:space="preserve">Hi &amp; bye</w:t></w:p><!--c--></w:doc>"""
@@ -1169,5 +1184,214 @@ private fun modelManagerTests() {
         installer.installFromFiles(v2, files)
         assertEquals("2.0", installer.status(v2).installedVersion)
         assertEquals(1, installer.installedModels().installedNmtPairs().size, "no duplicate dirs")
+    }
+}
+
+// ---------------------------------------------------------------------------
+// documents
+// ---------------------------------------------------------------------------
+
+private fun makePdf(lines: List<String>): ByteArray {
+    val content = buildString {
+        append("BT /F1 12 Tf 72 720 Td ")
+        lines.forEachIndexed { i, l ->
+            if (i > 0) append("T* ")
+            append("(").append(l).append(") Tj ")
+        }
+        append("ET")
+    }
+    val compressed = java.io.ByteArrayOutputStream().also { bos ->
+        java.util.zip.DeflaterOutputStream(bos).use { it.write(content.toByteArray(Charsets.ISO_8859_1)) }
+    }.toByteArray()
+    val head = "%PDF-1.4\n1 0 obj\n<< /Length ${compressed.size} /Filter /FlateDecode >>\nstream\n"
+        .toByteArray(Charsets.ISO_8859_1)
+    val tail = "\nendstream\nendobj\n%%EOF\n".toByteArray(Charsets.ISO_8859_1)
+    return head + compressed + tail
+}
+
+private fun makeOdt(paragraphs: List<String>): ByteArray {
+    val body = paragraphs.joinToString("") { "<text:p>${XmlEsc(it)}</text:p>" }
+    val content = """<?xml version="1.0" encoding="UTF-8"?>
+<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" office:version="1.2">
+<office:body><office:text>$body</office:text></office:body>
+</office:document-content>"""
+    return ZipArchive.write(
+        listOf(
+            ZipArchive.Entry("mimetype", "application/vnd.oasis.opendocument.text".toByteArray()),
+            ZipArchive.Entry("content.xml", ZipArchive.utf8(content)),
+        ),
+    )
+}
+
+private fun makeEpub(title: String, paragraph: String): ByteArray {
+    val xhtml = """<?xml version="1.0" encoding="UTF-8"?>
+<html xmlns="http://www.w3.org/1999/xhtml"><head><title>$title</title></head>
+<body><p>$paragraph</p></body></html>"""
+    return ZipArchive.write(
+        listOf(
+            ZipArchive.Entry("mimetype", "application/epub+zip".toByteArray()),
+            ZipArchive.Entry("OEBPS/ch1.xhtml", ZipArchive.utf8(xhtml)),
+        ),
+    )
+}
+
+private fun XmlEsc(t: String): String =
+    t.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+private fun documentTests() {
+    println("== documents ==")
+    val fakeTranslate: (String) -> String = { "[$it]" }
+
+    check("format detection by name and sniffing") {
+        assertEquals(OfficeDocuments.DocumentFormat.PDF, DocumentPipeline.detect("x.pdf", makePdf(listOf("a"))))
+        assertEquals(OfficeDocuments.DocumentFormat.ODT, DocumentPipeline.detect("noext", makeOdt(listOf("a"))))
+        assertEquals(OfficeDocuments.DocumentFormat.EPUB, DocumentPipeline.detect("", makeEpub("t", "p")))
+        assertEquals(OfficeDocuments.DocumentFormat.HTML, DocumentPipeline.detect("", "<!DOCTYPE html><html></html>".toByteArray()))
+        assertEquals(OfficeDocuments.DocumentFormat.TXT, DocumentPipeline.detect("", "plain text".toByteArray()))
+        assertEquals(OfficeDocuments.DocumentFormat.DOCX, DocumentPipeline.detect("a.docx", ByteArray(4)))
+    }
+
+    check("txt extract/apply preserves separators exactly") {
+        val src = "First paragraph.\n\nSecond  paragraph.\n\n\nThird one."
+        val extracted = DocumentPipeline.detect("a.txt", src.toByteArray()).let {
+            DocumentPipeline.extract("a.txt", src.toByteArray())
+        }
+        assertEquals(3, extracted.units.size, extracted.units.toString())
+        val translations = extracted.units.map { fakeTranslate(it.text) }
+        val rebuilt = DocumentPipeline.apply(extracted, translations)
+        val out = String(rebuilt.bytes, Charsets.UTF_8)
+        assertEquals("[First paragraph.]\n\n[Second  paragraph.]\n\n\n[Third one.]", out)
+        assertEquals(3, rebuilt.replacedUnits)
+    }
+
+    check("html extract skips script/pre and preserves markup+entities") {
+        val html = "<html><head><title>T</title></head><body>" +
+            "<p>Tom &amp; Jerry</p><script>var x = 1;</script><pre>keep   me</pre>" +
+            "<p class=\"x\">Bye</p></body></html>"
+        val extracted = DocumentPipeline.extract("a.html", html.toByteArray())
+        // <title> is translatable (document title), script/pre are not.
+        assertEquals(listOf("T", "Tom & Jerry", "Bye"), extracted.units.map { it.text }, "script/pre skipped, title kept")
+        val rebuilt = DocumentPipeline.apply(extracted, extracted.units.map { fakeTranslate(it.text) })
+        val out = String(rebuilt.bytes, Charsets.UTF_8)
+        assertTrue(out.contains("<p>[Tom &amp; Jerry]</p>"), out)
+        assertTrue(out.contains("<script>var x = 1;</script>"), "script untouched")
+        assertTrue(out.contains("<pre>keep   me</pre>"), "pre untouched")
+        assertTrue(out.contains("class=\"x\""), "attributes preserved")
+        assertTrue(out.contains("[Bye]"), out)
+    }
+
+    check("html node count mismatch rejected") {
+        val extracted = DocumentPipeline.extract("a.html", "<p>One</p><p>Two</p>".toByteArray())
+        var threw: Throwable? = null
+        try { DocumentPipeline.apply(extracted, listOf("only-one")) } catch (e: Throwable) { threw = e }
+        assertTrue(threw is DocumentPipelineException, "count mismatch -> exception, got $threw")
+    }
+
+    check("srt roundtrip keeps timings and indices") {
+        val srt = "1\n00:00:01,000 --> 00:00:02,000\nHello world\n\n2\n00:00:03,000 --> 00:00:04,000\nSecond cue\n"
+        val extracted = DocumentPipeline.extract("a.srt", srt.toByteArray())
+        assertEquals(2, extracted.units.size)
+        val rebuilt = DocumentPipeline.apply(extracted, listOf("Hola mundo", "Segunda entrada"))
+        val out = String(rebuilt.bytes, Charsets.UTF_8)
+        assertTrue(out.contains("00:00:01,000 --> 00:00:02,000"), "timing 1 kept")
+        assertTrue(out.contains("Hola mundo"), out)
+        assertTrue(out.contains("00:00:03,000 --> 00:00:04,000"), "timing 2 kept")
+        assertTrue(!out.contains("Hello world"), "old text gone")
+    }
+
+    check("csv extract/apply keeps structure and delimiter") {
+        val csv = "Name,City\nAna,Valencia\nLuis,Sevilla\n"
+        val extracted = DocumentPipeline.extract("a.csv", csv.toByteArray())
+        assertEquals(6, extracted.units.size, extracted.units.toString())
+        val rebuilt = DocumentPipeline.apply(extracted, extracted.units.map { fakeTranslate(it.text) })
+        val out = String(rebuilt.bytes, Charsets.UTF_8)
+        assertEquals(3, out.lines().size, "row count kept: $out")
+        assertTrue(out.contains("[Name]"), out)
+        assertTrue(out.contains("[Ana]"), out)
+        assertTrue(out.contains("[Sevilla]"), out)
+        assertTrue(out.count { it == ',' } >= 2, "delimiter kept")
+    }
+
+    check("markdown apply keeps syntax") {
+        val md = "# Title\n\nSome **bold** text.\n"
+        val extracted = DocumentPipeline.extract("a.md", md.toByteArray())
+        assertTrue(extracted.units.isNotEmpty(), extracted.units.toString())
+        val rebuilt = DocumentPipeline.apply(extracted, extracted.units.map { fakeTranslate(it.text) })
+        val out = String(rebuilt.bytes, Charsets.UTF_8)
+        assertTrue(out.startsWith("# ["), "heading syntax kept: $out")
+        assertTrue(out.contains("**"), "bold syntax kept: $out")
+    }
+
+    check("odt roundtrip through pipeline") {
+        val bytes = makeOdt(listOf("Hello world", "Second paragraph"))
+        val extracted = DocumentPipeline.extract("a.odt", bytes)
+        assertEquals(OfficeDocuments.DocumentFormat.ODT, extracted.format)
+        assertEquals(2, extracted.units.size, extracted.units.toString())
+        val rebuilt = DocumentPipeline.apply(extracted, extracted.units.map { fakeTranslate(it.text) })
+        val entries = ZipArchive.read(rebuilt.bytes)
+        val content = ZipArchive.string(ZipArchive.find(entries, "content.xml")!!.data)
+        assertTrue(content.contains("[Hello world]"), content)
+        assertTrue(content.contains("[Second paragraph]"), content)
+        assertTrue(content.contains("<office:text>"), "structure kept")
+        assertTrue(content.contains("mimetype") || entries.any { it.name == "mimetype" }, "mimetype entry kept")
+    }
+
+    check("epub roundtrip through pipeline") {
+        val bytes = makeEpub("My Book", "Chapter one text")
+        val extracted = DocumentPipeline.extract("book.epub", bytes)
+        assertEquals(OfficeDocuments.DocumentFormat.EPUB, extracted.format)
+        assertTrue(extracted.units.any { it.text == "Chapter one text" }, extracted.units.toString())
+        val rebuilt = DocumentPipeline.apply(extracted, extracted.units.map { fakeTranslate(it.text) })
+        val entries = ZipArchive.read(rebuilt.bytes)
+        val xhtml = ZipArchive.string(entries.first { it.name.endsWith(".xhtml") }.data)
+        assertTrue(xhtml.contains("[Chapter one text]"), xhtml)
+        assertTrue(xhtml.contains("<html"), "markup kept")
+    }
+
+    check("pdf extract reads flate content streams") {
+        val pdf = makePdf(listOf("Hello world", "Second line"))
+        val lines = PdfCodec.extract(pdf)
+        assertEquals(listOf("Hello world", "Second line"), lines)
+    }
+
+    check("pdf apply regenerates a valid, re-extractable pdf") {
+        val pdf = makePdf(listOf("Hello world", "Second line"))
+        val extracted = DocumentPipeline.extract("a.pdf", pdf)
+        assertEquals(2, extracted.units.size)
+        val rebuilt = DocumentPipeline.apply(extracted, listOf("Hola mundo", "Segunda línea"))
+        val head = String(rebuilt.bytes.copyOfRange(0, 8), Charsets.ISO_8859_1)
+        assertTrue(head.startsWith("%PDF"), head)
+        val tail = String(rebuilt.bytes.copyOfRange(rebuilt.bytes.size - 16, rebuilt.bytes.size), Charsets.ISO_8859_1)
+        assertTrue(tail.contains("%%EOF"), tail)
+        assertEquals(2, rebuilt.replacedUnits)
+        assertTrue(rebuilt.warnings.any { it.contains("PDF") }, "rebuild warning surfaced")
+        val roundtrip = PdfCodec.extract(rebuilt.bytes)
+        assertTrue(roundtrip.any { it.contains("Hola mundo") }, roundtrip.toString())
+        assertTrue(roundtrip.any { it.contains("Segunda") }, roundtrip.toString())
+        assertTrue(roundtrip.any { it.contains("línea") }, "accent survives: $roundtrip")
+    }
+
+    check("pdf encoding warning for non-winansi glyphs") {
+        val rebuilt = DocumentPipeline.apply(
+            DocumentPipeline.extract("a.pdf", makePdf(listOf("plain"))),
+            listOf("emoji 😀 text"),
+        )
+        assertTrue(rebuilt.warnings.any { it.contains("WinAnsi") || it.contains("caracteres") }, rebuilt.warnings.toString())
+        val roundtrip = PdfCodec.extract(rebuilt.bytes)
+        assertTrue(roundtrip.any { it.contains("emoji") }, roundtrip.toString())
+    }
+
+    check("pipeline end-to-end over mixed batch") {
+        for ((name, bytes) in listOf(
+            "t.txt" to "Line one.\n\nLine two.".toByteArray(),
+            "t.html" to "<p>Hi</p>".toByteArray(),
+            "t.srt" to "1\n00:00:00,000 --> 00:00:01,000\nHi\n".toByteArray(),
+        )) {
+            val extracted = DocumentPipeline.extract(name, bytes)
+            assertTrue(extracted.units.isNotEmpty(), "$name has units")
+            val rebuilt = DocumentPipeline.apply(extracted, extracted.units.map { "T:" + it.text })
+            assertTrue(rebuilt.bytes.isNotEmpty(), "$name rebuilt")
+            assertEquals(extracted.units.size, rebuilt.replacedUnits, "$name replaced")
+        }
     }
 }

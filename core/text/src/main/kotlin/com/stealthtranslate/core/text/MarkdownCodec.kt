@@ -60,20 +60,49 @@ object MarkdownCodec {
             if (contentStart == 0) BLOCKQUOTE.find(line)?.let { contentStart = it.range.last + 1 }
 
             val content = line.substring(contentStart)
-            // Remove non-translatable inline constructs, keep plain text chunks.
-            val cleaned = stripInline(content)
-            if (cleaned.isBlank()) continue
-            val relStart = line.indexOf(cleaned.first().let { ch ->
-                // locate first retained char
-                cleaned.first()
-            }).coerceAtLeast(0)
-            val absStart = lineStart + contentStart + firstIndexOf(content, cleaned)
-            val absEnd = absStart + cleaned.length
-            if (cleaned.any { it.isLetter() }) {
-                spans.add(Span(absStart, absEnd, cleaned))
+            // Tokenize inline constructs so every span maps to a CONTIGUOUS
+            // run of plain text (offsets stay exact; syntax is never inside
+            // a span). Emphasis delimiters are skipped, link labels and image
+            // alt text are translated, code/HTML tags are not.
+            var pos = 0
+            for (match in INLINE_TOKEN.findAll(content)) {
+                addPlainSpan(spans, content, pos, match.range.first, lineStart + contentStart)
+                val token = match.value
+                if (token.startsWith("[")) {
+                    // [label](url) -> translate the label only
+                    val close = token.indexOf(']')
+                    if (close > 1) {
+                        addPlainSpan(spans, token, 1, close, lineStart + contentStart + match.range.first)
+                    }
+                } else if (token.startsWith("![")) {
+                    val close = token.indexOf(']')
+                    if (close > 2) {
+                        addPlainSpan(spans, token, 2, close, lineStart + contentStart + match.range.first)
+                    }
+                }
+                pos = match.range.last + 1
             }
+            addPlainSpan(spans, content, pos, content.length, lineStart + contentStart)
         }
         return spans
+    }
+
+    private val INLINE_TOKEN = Regex(
+        """!\[[^\]]*\]\([^)]*\)|\[[^\]]*\]\([^)]*\)|`+[^`]+`+|<[^>]+>|[*_~]{1,3}""",
+    )
+
+    /** Adds [from, to) of [text] as a span when it contains letters, trimming edges. */
+    private fun addPlainSpan(spans: MutableList<Span>, text: String, from: Int, to: Int, baseOffset: Int) {
+        if (from >= to) return
+        var start = from
+        var end = to
+        while (start < end && text[start].isWhitespace()) start++
+        while (end > start && text[end - 1].isWhitespace()) end--
+        if (start >= end) return
+        val chunk = text.substring(start, end)
+        if (chunk.any { it.isLetter() }) {
+            spans.add(Span(baseOffset + start, baseOffset + end, chunk))
+        }
     }
 
     private fun firstIndexOf(content: String, cleaned: String): Int {
