@@ -1,5 +1,7 @@
 [versions]
 agp = "8.13.0"
+ndk = "29.0.13113456"
+cmake = "3.31.6"
 kotlin = "2.2.20"
 composeBom = "2026.08.00"
 activityCompose = "1.12.4"

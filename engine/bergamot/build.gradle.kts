@@ -12,8 +12,8 @@ plugins {
 // Ngoroth/offline-translator-android project (Apache-2.0).
 
 val thirdPartyDir = rootProject.layout.projectDirectory.dir("third_party").asFile
-val mozillaSource = file(thirdPartyDir, "mozilla-translations")
-val pcreSource = file(thirdPartyDir, "pcre2")
+val mozillaSource = thirdPartyDir.resolve("mozilla-translations")
+val pcreSource = thirdPartyDir.resolve("pcre2")
 
 android {
     namespace = "com.stealthtranslate.engine.bergamot"
@@ -65,8 +65,8 @@ val checkNativeSources = tasks.register("checkBergamotSources") {
     inputs.files(fileTree("src/main/cpp"))
     outputs.file(layout.buildDirectory.file("bergamot-sources-present.txt"))
     doLast {
-        val inference = file(mozillaSource, "inference/CMakeLists.txt")
-        val pcre = file(pcreSource, "CMakeLists.txt")
+        val inference = mozillaSource.resolve("inference/CMakeLists.txt")
+        val pcre = pcreSource.resolve("CMakeLists.txt")
         if (!inference.isFile || !pcre.isFile) {
             throw GradleException(
                 "Bergamot native sources are missing. Run scripts/prepare-native.sh first " +

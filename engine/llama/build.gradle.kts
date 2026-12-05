@@ -55,7 +55,7 @@ val checkLlamaSources = tasks.register("checkLlamaSources") {
     inputs.dir("src/main/cpp")
     outputs.file(layout.buildDirectory.file("llama-sources-present.txt"))
     doLast {
-        if (!file(llamaDir, "CMakeLists.txt").isFile) {
+        if (!llamaDir.resolve("CMakeLists.txt").isFile) {
             throw GradleException(
                 "llama.cpp submodule is missing. Run scripts/prepare-native.sh " +
                     "(git submodule update --init third_party/llama.cpp).",
