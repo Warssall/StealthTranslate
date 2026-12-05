@@ -46,6 +46,15 @@ import com.stealthtranslate.engine.remote.Providers
 import com.stealthtranslate.engine.remote.RemoteEngine
 import com.stealthtranslate.engine.remote.RemoteProvider
 import com.stealthtranslate.engine.remote.RemoteProviderConfig
+import com.stealthtranslate.modelmanager.Catalog
+import com.stealthtranslate.modelmanager.ModelInstallException
+import com.stealthtranslate.modelmanager.ModelInstaller
+import com.stealthtranslate.core.model.EngineCompat
+import com.stealthtranslate.core.model.InstallState
+import com.stealthtranslate.core.model.ModelArtifact
+import com.stealthtranslate.core.model.ModelDescriptor
+import com.stealthtranslate.core.model.ModelKind
+import java.util.zip.GZIPOutputStream
 import java.io.File
 import java.nio.file.Files
 
@@ -87,6 +96,7 @@ fun main() {
     dataTests()
     serviceTests()
     remoteTests()
+    modelManagerTests()
 
     println()
     println("passed=$passed failed=${failures.size}")
@@ -808,7 +818,9 @@ private class FakeHttpServer(
                     }
                     val (status, respBody) = handler(requestLine, headers, String(bodyChars, 0, off))
                     val reason = when (status) { 200 -> "OK"; 302 -> "Found"; 401 -> "Unauthorized"; 429 -> "Too Many Requests"; 500 -> "Internal Server Error"; else -> "Status" }
-                    val payload = respBody.toByteArray(Charsets.UTF_8)
+                    // ISO-8859-1 preserves every byte value 1:1, so binary
+                    // (gzip) bodies round-trip exactly through the String.
+                    val payload = respBody.toByteArray(Charsets.ISO_8859_1)
                     val out = s.getOutputStream()
                     out.write("HTTP/1.1 $status $reason\r\nContent-Type: application/json\r\nContent-Length: ${payload.size}\r\nConnection: close\r\n\r\n".toByteArray())
                     out.write(payload)
@@ -973,5 +985,189 @@ private fun remoteTests() {
             }
         } catch (e: TranslationException) { threw = e }
         assertTrue(threw is TranslationException.RemoteDenied, "translate refused before any I/O, got $threw")
+    }
+}
+
+// ---------------------------------------------------------------------------
+// modelmanager
+// ---------------------------------------------------------------------------
+
+private fun gzip(data: ByteArray): ByteArray {
+    val out = java.io.ByteArrayOutputStream()
+    GZIPOutputStream(out).use { it.write(data) }
+    return out.toByteArray()
+}
+
+private fun sha256Hex(data: ByteArray): String =
+    java.security.MessageDigest.getInstance("SHA-256").digest(data)
+        .joinToString("") { "%02x".format(it) }
+
+private fun syntheticDescriptor(
+    id: String = "nmt-en-es-tiny",
+    shaModel: String,
+    shaLex: String,
+    shaVocab: String,
+): ModelDescriptor = ModelDescriptor(
+    id = id,
+    kind = ModelKind.NMT,
+    displayName = "NMT en → es (tiny)",
+    provenance = "test",
+    repositoryUrl = "https://example.org",
+    license = "MPL-2.0",
+    version = "1.0",
+    languages = listOf("en", "es"),
+    artifacts = listOf(
+        ModelArtifact("model.esen.bin", "https://example.org/model.esen.bin", 10, shaModel),
+        ModelArtifact("lex.50.50.esen.s2t.bin", "https://example.org/lex.bin", 10, shaLex),
+        ModelArtifact("vocab.esen.spm", "https://example.org/vocab.spm", 10, shaVocab),
+    ),
+    engine = EngineCompat.BERGAMOT,
+    recommendedRamBytes = 400L * 1024 * 1024,
+)
+
+private fun modelManagerTests() {
+    println("== modelmanager ==")
+    check("bundled catalog parses and is well-formed") {
+        val file = File("modelmanager/src/main/resources/model-catalog.json")
+        assertTrue(file.isFile, "bundled catalog exists at ${file.absolutePath}")
+        val cat = Catalog.parse(file.readText())
+        assertTrue(cat.routes.size >= 30, "at least 30 routes, got ${cat.routes.size}")
+        val ids = cat.routes.map { it.descriptor.id }
+        assertEquals(ids.size, ids.toSet().size, "route ids unique")
+        val pairs = cat.routes.map { it.source to it.target }
+        assertTrue(pairs.contains("en" to "es") && pairs.contains("es" to "en"), "core pairs present")
+        for (route in cat.routes) {
+            val d = route.descriptor
+            assertEquals(EngineCompat.BERGAMOT, d.engine)
+            assertEquals(ModelKind.NMT, d.kind)
+            assertTrue(d.artifacts.isNotEmpty(), "${d.id} has artifacts")
+            for (a in d.artifacts) {
+                assertTrue(a.url.startsWith("https://"), "https only: ${a.url}")
+                assertTrue(a.bytes > 0, "size > 0")
+                val sha = a.sha256 ?: ""
+                assertEquals(64, sha.length, "sha256 length for ${a.fileName}")
+                assertTrue(sha.all { it in "0123456789abcdef" }, "hex sha for ${a.fileName}")
+            }
+            assertTrue(d.recommendedRamBytes > 0, "ram hint")
+            assertTrue(d.license.isNotBlank() && d.repositoryUrl.startsWith("https://"), "provenance")
+        }
+    }
+    val rawModel = "MODEL-CONTENT".toByteArray()
+    val rawLex = "LEX-CONTENT".toByteArray()
+    val rawVocab = "VOCAB-CONTENT".toByteArray()
+    val desc = syntheticDescriptor(
+        shaModel = sha256Hex(rawModel),
+        shaLex = sha256Hex(rawLex),
+        shaVocab = sha256Hex(rawVocab),
+    )
+    check("install from provided (gzipped) files verifies and lays out") {
+        val root = Files.createTempDirectory("st-mm").toFile()
+        val installer = ModelInstaller(root)
+        val dir = installer.installFromFiles(
+            desc,
+            mapOf(
+                "model.esen.bin" to gzip(rawModel),
+                "lex.50.50.esen.s2t.bin" to gzip(rawLex),
+                "vocab.esen.spm" to gzip(rawVocab),
+            ),
+        )
+        assertEquals(File(root, "nmt/en-es").absolutePath, dir.absolutePath)
+        assertTrue(File(dir, "model.esen.bin").readBytes().contentEquals(rawModel), "model decompressed")
+        assertTrue(File(dir, "manifest.json").isFile, "manifest written")
+        val pairs = installer.installedModels().installedNmtPairs()
+        assertTrue(pairs.contains("en" to "es"), "pair visible to router: $pairs")
+        assertEquals(InstallState.INSTALLED, installer.status(desc).state)
+        assertTrue(!installer.installedModels().hasLocalLlm(), "no llm yet")
+    }
+    check("wrong sha256 refuses install and leaves no residue") {
+        val root = Files.createTempDirectory("st-mm2").toFile()
+        val installer = ModelInstaller(root)
+        val bad = syntheticDescriptor(
+            shaModel = sha256Hex("other".toByteArray()),
+            shaLex = sha256Hex(rawLex),
+            shaVocab = sha256Hex(rawVocab),
+        )
+        var threw: ModelInstallException? = null
+        try {
+            installer.installFromFiles(
+                bad,
+                mapOf(
+                    "model.esen.bin" to gzip(rawModel),
+                    "lex.50.50.esen.s2t.bin" to gzip(rawLex),
+                    "vocab.esen.spm" to gzip(rawVocab),
+                ),
+            )
+        } catch (e: ModelInstallException) { threw = e }
+        assertTrue(threw is ModelInstallException, "corrupt must throw, got $threw")
+        assertEquals(ModelInstallException.Reason.CORRUPT, threw!!.reason)
+        assertTrue(!File(root, "nmt/en-es").exists(), "no partial install")
+        val residue = File(root, ".staging").listFiles() ?: emptyArray()
+        assertTrue(residue.isEmpty(), "staging cleaned, found ${residue.size}")
+        assertEquals(InstallState.NOT_INSTALLED, installer.status(desc).state)
+    }
+    check("missing artifact refuses install") {
+        val root = Files.createTempDirectory("st-mm3").toFile()
+        val installer = ModelInstaller(root)
+        var threw: ModelInstallException? = null
+        try {
+            installer.installFromFiles(desc, mapOf("model.esen.bin" to gzip(rawModel)))
+        } catch (e: ModelInstallException) { threw = e }
+        assertEquals(ModelInstallException.Reason.NOT_FOUND, threw?.reason)
+    }
+    check("download install via local server; uninstall removes pair") {
+        val root = Files.createTempDirectory("st-mm4").toFile()
+        val byName = mapOf(
+            "model.esen.bin" to gzip(rawModel),
+            "lex.50.50.esen.s2t.bin" to gzip(rawLex),
+            "vocab.esen.spm" to gzip(rawVocab),
+        )
+        FakeHttpServer { requestLine, _, _ ->
+            val path = requestLine.split(' ').getOrNull(1) ?: ""
+            val name = path.substringAfterLast('/')
+            val bytes = byName[name] ?: return@FakeHttpServer 404 to "{}"
+            200 to String(bytes, Charsets.ISO_8859_1)
+        }.use { server ->
+            val downloadable = ModelDescriptor(
+                id = desc.id, kind = desc.kind, displayName = desc.displayName,
+                provenance = desc.provenance, repositoryUrl = desc.repositoryUrl,
+                license = desc.license, version = desc.version, languages = desc.languages,
+                artifacts = desc.artifacts.map {
+                    ModelArtifact(it.fileName, "${server.url}/files/${it.fileName}", it.bytes, it.sha256)
+                },
+                engine = desc.engine, recommendedRamBytes = desc.recommendedRamBytes,
+            )
+            val installer = ModelInstaller(root)
+            var lastProgress = 0f
+            installer.installByDownload(downloadable) { p -> lastProgress = p }
+            assertEquals(1f, lastProgress, "progress completes")
+            assertTrue(installer.installedModels().installedNmtPairs().contains("en" to "es"), "installed")
+            assertTrue(installer.uninstall(downloadable), "uninstall ok")
+            assertTrue(installer.installedModels().installedNmtPairs().isEmpty(), "pair gone")
+        }
+    }
+    check("download policy: public cleartext refused") {
+        var threw: ModelInstallException? = null
+        try { ModelInstaller.enforceDownloadPolicy("http://example.com/model.bin") } catch (e: ModelInstallException) { threw = e }
+        assertEquals(ModelInstallException.Reason.POLICY, threw?.reason)
+        threw = null
+        try { ModelInstaller.enforceDownloadPolicy("https://example.com/model.bin") } catch (e: ModelInstallException) { threw = e }
+        assertEquals(null, threw, "https ok")
+        threw = null
+        try { ModelInstaller.enforceDownloadPolicy("http://192.168.1.10/artifacts/m.bin") } catch (e: ModelInstallException) { threw = e }
+        assertEquals(null, threw, "lan http ok")
+    }
+    check("reinstall replaces previous version") {
+        val root = Files.createTempDirectory("st-mm5").toFile()
+        val installer = ModelInstaller(root)
+        val files = mapOf(
+            "model.esen.bin" to gzip(rawModel),
+            "lex.50.50.esen.s2t.bin" to gzip(rawLex),
+            "vocab.esen.spm" to gzip(rawVocab),
+        )
+        installer.installFromFiles(desc, files)
+        val v2 = desc.copy(version = "2.0")
+        installer.installFromFiles(v2, files)
+        assertEquals("2.0", installer.status(v2).installedVersion)
+        assertEquals(1, installer.installedModels().installedNmtPairs().size, "no duplicate dirs")
     }
 }
