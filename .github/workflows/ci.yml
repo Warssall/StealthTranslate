@@ -90,11 +90,20 @@ jobs:
 
       - name: Gradle build (unit tests + both flavor APKs)
         run: |
+          set +e
           ./gradlew --no-daemon \
             :core:model:test :core:json:test :core:langdetect:test \
             :core:domain:test :core:text:test :core:security:test :core:data:test \
             :engine:router:test :engine:remote:test :modelmanager:test :documents:test \
-            assembleOfflineDebug assembleHybridDebug
+            assembleOfflineDebug assembleHybridDebug > /tmp/gradle.log 2>&1
+          rc=$?
+          set -e
+          tail -60 /tmp/gradle.log
+          if [ "$rc" -ne 0 ]; then
+            ERRS=$(grep -E "^e: |What went wrong|Execution failed|error:|Caused by" /tmp/gradle.log | head -30 | tr '\n' '|')
+            echo "::error title=gradle::rc=$rc :: $ERRS :: $(tail -c 2000 /tmp/gradle.log | tr '\n' '|')"
+            exit "$rc"
+          fi
 
       - name: Collect APKs and SHA-256 hashes
         run: |
