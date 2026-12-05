@@ -73,8 +73,8 @@ jobs:
           failed=0
           for pkg in "platforms;android-37" "build-tools;36.0.0" "ndk;29.0.13113456" "cmake;3.31.6"; do
             echo ">> installing $pkg"
-            sdkmanager "$pkg" > "/tmp/sdkpkg.log" 2>&1
-            rc=$?
+            rc=0
+            sdkmanager "$pkg" > "/tmp/sdkpkg.log" 2>&1 || rc=$?
             if [ "$rc" -ne 0 ]; then
               echo "::error title=sdk-$pkg::rc=$rc :: $(tr '\r' '\n' < /tmp/sdkpkg.log | grep -v '^$' | tail -c 1600)"
               failed=1
