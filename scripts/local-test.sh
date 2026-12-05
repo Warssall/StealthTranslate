@@ -35,6 +35,7 @@ set +e
   "$ROOT/core/security/src/main/kotlin" \
   "$ROOT/core/data/src/main/kotlin" \
   "$ROOT/engine/router/src/main/kotlin" \
+  "$ROOT/engine/remote/src/main/kotlin" \
   "$ROOT/tools/local-tests" \
   -d "$OUT" 2>&1 | grep -v '^warning:'
 rc=${PIPESTATUS[0]}

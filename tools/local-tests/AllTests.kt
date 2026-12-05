@@ -40,6 +40,12 @@ import com.stealthtranslate.core.data.JsonFileStore
 import com.stealthtranslate.core.domain.TranslationEngine
 import com.stealthtranslate.core.model.TranslationResult
 import com.stealthtranslate.engine.router.TranslationService
+import com.stealthtranslate.engine.remote.HttpTransport
+import com.stealthtranslate.engine.remote.ProviderFamily
+import com.stealthtranslate.engine.remote.Providers
+import com.stealthtranslate.engine.remote.RemoteEngine
+import com.stealthtranslate.engine.remote.RemoteProvider
+import com.stealthtranslate.engine.remote.RemoteProviderConfig
 import java.io.File
 import java.nio.file.Files
 
@@ -80,6 +86,7 @@ fun main() {
     securityTests()
     dataTests()
     serviceTests()
+    remoteTests()
 
     println()
     println("passed=$passed failed=${failures.size}")
@@ -761,4 +768,210 @@ private suspend fun runServiceChecks() {
 private fun serviceTests() {
     println("== service ==")
     kotlinx.coroutines.runBlocking { runServiceChecks() }
+}
+
+// ---------------------------------------------------------------------------
+// engine:remote
+// ---------------------------------------------------------------------------
+
+private class FakeHttpServer(
+    private val handler: (requestLine: String, headers: Map<String, String>, body: String) -> Pair<Int, String>,
+) : AutoCloseable {
+    private val server = java.net.ServerSocket(0)
+    val port: Int get() = server.localPort
+    val url: String get() = "http://127.0.0.1:$port"
+    private val thread = Thread {
+        try {
+            while (!server.isClosed) {
+                val sock = server.accept()
+                sock.use { s ->
+                    val inp = s.getInputStream()
+                    val reader = inp.bufferedReader(Charsets.UTF_8)
+                    val requestLine = reader.readLine() ?: return@use
+                    val headers = LinkedHashMap<String, String>()
+                    while (true) {
+                        val h = reader.readLine() ?: break
+                        if (h.isEmpty()) break
+                        val idx = h.indexOf(':')
+                        if (idx > 0) headers[h.substring(0, idx).trim().lowercase()] = h.substring(idx + 1).trim()
+                    }
+                    val len = headers["content-length"]?.toIntOrNull() ?: 0
+                    // Read the body through the SAME buffered reader: the
+                    // BufferedReader may already hold bytes past the headers.
+                    // Test request bodies are ASCII, so chars == bytes.
+                    val bodyChars = CharArray(len)
+                    var off = 0
+                    while (off < len) {
+                        val n = reader.read(bodyChars, off, len - off)
+                        if (n < 0) break
+                        off += n
+                    }
+                    val (status, respBody) = handler(requestLine, headers, String(bodyChars, 0, off))
+                    val reason = when (status) { 200 -> "OK"; 302 -> "Found"; 401 -> "Unauthorized"; 429 -> "Too Many Requests"; 500 -> "Internal Server Error"; else -> "Status" }
+                    val payload = respBody.toByteArray(Charsets.UTF_8)
+                    val out = s.getOutputStream()
+                    out.write("HTTP/1.1 $status $reason\r\nContent-Type: application/json\r\nContent-Length: ${payload.size}\r\nConnection: close\r\n\r\n".toByteArray())
+                    out.write(payload)
+                    out.flush()
+                }
+            }
+        } catch (_: java.net.SocketException) {
+            // closed
+        } catch (_: java.io.IOException) {
+            // client went away
+        }
+    }.apply { isDaemon = true; start() }
+
+    override fun close() {
+        runCatching { server.close() }
+    }
+}
+
+private fun remoteTests() {
+    println("== remote ==")
+    check("openai request shape") {
+        val cfg = RemoteProviderConfig(RemoteProvider.OPENAI, apiKey = "sk-test", enabled = true)
+        val req = Providers.buildRequest(cfg, "SYS", "hola", "es")
+        assertEquals("https://api.openai.com/v1/chat/completions", req.url)
+        assertEquals("Bearer sk-test", req.headers["Authorization"])
+        val body = Json.parse(req.body).asObj()
+        assertEquals("gpt-4o-mini", body.string("model"))
+        val messages = body.arr("messages")!!
+        assertEquals(2, messages.size)
+        assertEquals("system", (messages[0] as JsonValue.Obj).string("role"))
+        assertEquals("hola", (messages[1] as JsonValue.Obj).string("content"))
+    }
+    check("anthropic request shape") {
+        val cfg = RemoteProviderConfig(RemoteProvider.ANTHROPIC, apiKey = "sk-ant", enabled = true)
+        val req = Providers.buildRequest(cfg, "SYS", "hola", "es")
+        assertEquals("https://api.anthropic.com/v1/messages", req.url)
+        assertEquals("sk-ant", req.headers["x-api-key"])
+        assertEquals("2023-06-01", req.headers["anthropic-version"])
+        val body = Json.parse(req.body).asObj()
+        assertEquals("SYS", body.string("system"))
+        assertEquals(4096.0, body.double("max_tokens"))
+    }
+    check("gemini key stays in header, not URL") {
+        val cfg = RemoteProviderConfig(RemoteProvider.GEMINI, apiKey = "AIza-test", enabled = true)
+        val req = Providers.buildRequest(cfg, "SYS", "hola", "es")
+        assertTrue(!req.url.contains("AIza-test"), "key must not leak into URL: ${req.url}")
+        assertEquals("AIza-test", req.headers["x-goog-api-key"])
+        assertTrue(req.url.endsWith("/models/gemini-2.0-flash:generateContent"), req.url)
+        val body = Json.parse(req.body).asObj()
+        assertEquals("SYS", body.obj("system_instruction")?.arr("parts")?.let { (it[0] as JsonValue.Obj).string("text") })
+    }
+    check("ollama and libre requests") {
+        val ollama = Providers.buildRequest(
+            RemoteProviderConfig(RemoteProvider.OLLAMA, enabled = true), "S", "u", "es")
+        assertTrue(ollama.url.endsWith("/api/chat"), ollama.url)
+        assertTrue(ollama.headers.isEmpty(), "ollama needs no key")
+        val libre = Providers.buildRequest(
+            RemoteProviderConfig(RemoteProvider.LIBRETRANSLATE, enabled = true), "S", "u", "pt-BR")
+        assertTrue(libre.url.endsWith("/translate"), libre.url)
+        val lb = Json.parse(libre.body).asObj()
+        assertEquals("pt", lb.string("target"))
+        assertEquals("auto", lb.string("source"))
+        assertEquals("u", lb.string("q"))
+    }
+    check("openai parse success and error") {
+        val cfg = RemoteProviderConfig(RemoteProvider.OPENAI, apiKey = "k", enabled = true)
+        val ok = """{"choices":[{"message":{"role":"assistant","content":"  Hola mundo  "}}]}"""
+        assertEquals("Hola mundo", Providers.parseResponse(cfg, 200, ok))
+        var threw: TranslationException? = null
+        try {
+            Providers.parseResponse(cfg, 401, """{"error":{"message":"invalid api key"}}""")
+        } catch (e: TranslationException) { threw = e }
+        assertTrue(threw is TranslationException.RemoteFailed, "401 -> RemoteFailed, got $threw")
+        val msg = (threw as TranslationException.RemoteFailed).message ?: ""
+        assertTrue(msg.contains("401"), "error carries status: $msg")
+    }
+    check("anthropic/gemini/ollama/libre parse") {
+        val ant = Providers.parseResponse(
+            RemoteProviderConfig(RemoteProvider.ANTHROPIC, apiKey = "k", enabled = true), 200,
+            """{"content":[{"type":"text","text":"Bonjour"}]}""")
+        assertEquals("Bonjour", ant)
+        val gem = Providers.parseResponse(
+            RemoteProviderConfig(RemoteProvider.GEMINI, apiKey = "k", enabled = true), 200,
+            """{"candidates":[{"content":{"parts":[{"text":"Ciao "},{"text":"bella"}]}}]}""")
+        assertEquals("Ciao bella", gem)
+        val ol = Providers.parseResponse(
+            RemoteProviderConfig(RemoteProvider.OLLAMA, enabled = true), 200,
+            """{"model":"x","message":{"role":"assistant","content":"Salut"}}""")
+        assertEquals("Salut", ol)
+        val lib = Providers.parseResponse(
+            RemoteProviderConfig(RemoteProvider.LIBRETRANSLATE, enabled = true), 200,
+            """{"translatedText":"Hola"}""")
+        assertEquals("Hola", lib)
+    }
+    check("transport policy: public cleartext refused, https and private allowed") {
+        var threw: TranslationException? = null
+        try { HttpTransport.enforceTransportPolicy("http://api.openai.com/v1") } catch (e: TranslationException) { threw = e }
+        assertTrue(threw is TranslationException.RemoteDenied, "public http refused, got $threw")
+        threw = null
+        try { HttpTransport.enforceTransportPolicy("http://10.1.2.3:11434") } catch (e: TranslationException) { threw = e }
+        assertEquals(null, threw, "private http allowed")
+        threw = null
+        try { HttpTransport.enforceTransportPolicy("https://api.example.com") } catch (e: TranslationException) { threw = e }
+        assertEquals(null, threw, "https always allowed")
+        threw = null
+        try { HttpTransport.enforceTransportPolicy("ftp://x") } catch (e: TranslationException) { threw = e }
+        assertTrue(threw is TranslationException.RemoteDenied, "odd scheme refused")
+    }
+    check("transport posts to local server, refuses redirects") {
+        FakeHttpServer { _, _, body ->
+            if (body.contains("ping")) 200 to """{"ok":true}""" else 500 to """{"error":"nope"}"""
+        }.use { server ->
+            val t = HttpTransport()
+            val resp = t.postJson("${server.url}/v1/x", mapOf("X-Test" to "1"), """{"ping":1}""")
+            assertEquals(200, resp.status)
+            assertEquals("""{"ok":true}""", resp.body)
+            val err = t.postJson("${server.url}/v1/x", emptyMap(), """{"other":1}""")
+            assertEquals(500, err.status)
+        }
+        FakeHttpServer { _, _, _ -> 302 to "" }.use { server ->
+            var threw: TranslationException? = null
+            try { HttpTransport().postJson("${server.url}/go", emptyMap(), "{}") } catch (e: TranslationException) { threw = e }
+            assertTrue(threw is TranslationException.RemoteFailed, "redirect refused, got $threw")
+        }
+    }
+    check("remote engine end-to-end against fake OpenAI") {
+        var authSeen: String? = null
+        FakeHttpServer { _, headers, _ ->
+            authSeen = headers["authorization"]
+            200 to """{"choices":[{"message":{"content":"Hola desde el servidor"}}]}"""
+        }.use { server ->
+            val engine = RemoteEngine(
+                RemoteProviderConfig(
+                    provider = RemoteProvider.OPENAI,
+                    baseUrl = server.url + "/v1",
+                    apiKey = "sk-e2e",
+                    enabled = true,
+                ),
+            )
+            assertTrue(engine.isAvailable(), "configured engine available")
+            val result = kotlinx.coroutines.runBlocking {
+                engine.translate(
+                    TranslationRequest("hello", source = Languages.ENGLISH, target = Languages.SPANISH),
+                )
+            }
+            assertEquals("Hola desde el servidor", result.text)
+            assertEquals(EngineKind.REMOTE, result.engineUsed)
+            assertEquals("openai", result.providerId)
+            assertTrue(result.warnings.contains(WarningCode.REMOTE_PROVIDER_USED), "remote warning surfaced")
+            assertEquals("Bearer sk-e2e", authSeen, "auth header sent")
+        }
+    }
+    check("disabled or keyless provider never available") {
+        val disabled = RemoteEngine(RemoteProviderConfig(RemoteProvider.OPENAI, enabled = false))
+        assertTrue(!disabled.isAvailable(), "disabled by default")
+        val keyless = RemoteEngine(RemoteProviderConfig(RemoteProvider.OPENAI, enabled = true, apiKey = null))
+        assertTrue(!keyless.isAvailable(), "missing key -> unavailable")
+        var threw: TranslationException? = null
+        try {
+            kotlinx.coroutines.runBlocking {
+                keyless.translate(TranslationRequest("x", source = Languages.ENGLISH, target = Languages.SPANISH))
+            }
+        } catch (e: TranslationException) { threw = e }
+        assertTrue(threw is TranslationException.RemoteDenied, "translate refused before any I/O, got $threw")
+    }
 }
