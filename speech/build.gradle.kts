@@ -26,7 +26,7 @@ android {
 
 dependencies {
     api(project(":core:model"))
-    implementation(libs.voskAndroid)
+    implementation(libs.vosk.android)
     implementation(libs.jna)
     implementation(libs.kotlinx.coroutines.android)
 }
