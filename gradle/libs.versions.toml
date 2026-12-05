@@ -1,8 +1,8 @@
 [versions]
-agp = "8.13.0"
+agp = "9.4.0"
 ndk = "29.0.13113456"
 cmake = "3.31.6"
-kotlin = "2.2.20"
+kotlin = "2.5.0"
 composeBom = "2026.08.00"
 activityCompose = "1.12.4"
 lifecycle = "2.10.0"
@@ -51,6 +51,5 @@ desugar-jdk-libs = { module = "com.android.tools:desugar_jdk_libs", version.ref 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }
 android-library = { id = "com.android.library", version.ref = "agp" }
-kotlin-android = { id = "org.jetbrains.kotlin.android", version.ref = "kotlin" }
 kotlin-jvm = { id = "org.jetbrains.kotlin.jvm", version.ref = "kotlin" }
-compose-compiler = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "kotlin" }
+compose-compiler = { id = "org.jetbrains.kotlin.plugin.compose", version = "2.2.10" }

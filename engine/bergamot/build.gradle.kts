@@ -1,6 +1,5 @@
 plugins {
     alias(libs.plugins.android.library)
-    alias(libs.plugins.kotlin.android)
 }
 
 // Bergamot/Marian NMT engine.
@@ -17,7 +16,7 @@ val pcreSource = thirdPartyDir.resolve("pcre2")
 
 android {
     namespace = "com.stealthtranslate.engine.bergamot"
-    compileSdk = 36
+    compileSdk = 37
     ndkVersion = libs.versions.ndk.get()
 
     defaultConfig {
@@ -50,9 +49,6 @@ android {
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
-    }
-    kotlin {
-        jvmToolchain(17)
     }
 
     packaging {

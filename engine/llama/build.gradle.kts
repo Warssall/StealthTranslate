@@ -1,6 +1,5 @@
 plugins {
     alias(libs.plugins.android.library)
-    alias(libs.plugins.kotlin.android)
 }
 
 // Local LLM engine on llama.cpp (git submodule at third_party/llama.cpp,
@@ -11,7 +10,7 @@ val llamaDir = rootProject.layout.projectDirectory.dir("third_party/llama.cpp").
 
 android {
     namespace = "com.stealthtranslate.engine.llama"
-    compileSdk = 36
+    compileSdk = 37
     ndkVersion = libs.versions.ndk.get()
 
     defaultConfig {
@@ -47,9 +46,6 @@ android {
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
-    }
-    kotlin {
-        jvmToolchain(17)
     }
 }
 
