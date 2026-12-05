@@ -59,7 +59,7 @@ jobs:
           ANDROID_HOME="$HOME/android-sdk"
           mkdir -p "$ANDROID_HOME/cmdline-tools"
           curl -fsSL -o /tmp/cmdtools.zip \
-            https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip
+            https://dl.google.com/android/repository/commandlinetools-linux-13114758_latest.zip
           unzip -q /tmp/cmdtools.zip -d "$ANDROID_HOME/cmdline-tools"
           mv "$ANDROID_HOME/cmdline-tools/cmdline-tools" "$ANDROID_HOME/cmdline-tools/latest"
           echo "ANDROID_HOME=$ANDROID_HOME" >> "$GITHUB_ENV"
@@ -73,8 +73,9 @@ jobs:
           failed=0
           for pkg in "platforms;android-37" "build-tools;36.0.0" "ndk;29.0.13113456" "cmake;3.31.6"; do
             echo ">> installing $pkg"
-            if ! sdkmanager "$pkg" > "/tmp/sdkpkg.log" 2>&1; then
-              rc=$?
+            sdkmanager "$pkg" > "/tmp/sdkpkg.log" 2>&1
+            rc=$?
+            if [ "$rc" -ne 0 ]; then
               echo "::error title=sdk-$pkg::rc=$rc :: $(tr '\r' '\n' < /tmp/sdkpkg.log | grep -v '^$' | tail -c 1600)"
               failed=1
             fi
