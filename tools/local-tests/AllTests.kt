@@ -24,6 +24,24 @@ import com.stealthtranslate.core.text.Subtitles
 import com.stealthtranslate.core.text.XmlScanner
 import com.stealthtranslate.core.text.ZipArchive
 import com.stealthtranslate.core.text.OfficeDocuments
+import com.stealthtranslate.core.security.AesGcmVault
+import com.stealthtranslate.core.security.EncryptedFileStore
+import com.stealthtranslate.core.security.FileKeychainStore
+import com.stealthtranslate.core.security.PinVerifier
+import com.stealthtranslate.core.data.ConnectionEvent
+import com.stealthtranslate.core.data.FileConnectionLog
+import com.stealthtranslate.core.data.FileFavoritesRepository
+import com.stealthtranslate.core.data.FileGlossaryRepository
+import com.stealthtranslate.core.data.FileHistoryRepository
+import com.stealthtranslate.core.data.FileSettingsRepository
+import com.stealthtranslate.core.data.FavoriteEntry
+import com.stealthtranslate.core.data.HistoryEntry
+import com.stealthtranslate.core.data.JsonFileStore
+import com.stealthtranslate.core.domain.TranslationEngine
+import com.stealthtranslate.core.model.TranslationResult
+import com.stealthtranslate.engine.router.TranslationService
+import java.io.File
+import java.nio.file.Files
 
 private var passed = 0
 private val failures = ArrayList<String>()
@@ -59,6 +77,9 @@ fun main() {
     subtitleCsvTests()
     markdownXmlTests()
     officeTests()
+    securityTests()
+    dataTests()
+    serviceTests()
 
     println()
     println("passed=$passed failed=${failures.size}")
@@ -459,4 +480,285 @@ private fun officeTests() {
         assertEquals(OfficeDocuments.DocumentFormat.PDF, OfficeDocuments.detectFormat("a.pdf"))
         assertEquals(null, OfficeDocuments.detectFormat("a.xyz"))
     }
+}
+
+private fun securityTests() {
+    println("== security ==")
+    val tmp = Files.createTempDirectory("st-sec").toFile()
+    check("aes-gcm roundtrip") {
+        val key = AesGcmVault.generateKeyBytes()
+        val blob = AesGcmVault.encrypt(key, "hola mundo".toByteArray(), aad="k1".toByteArray())
+        assertEquals("hola mundo", String(AesGcmVault.decrypt(key, blob, aad="k1".toByteArray())))
+    }
+    check("aes-gcm wrong key fails") {
+        val key = AesGcmVault.generateKeyBytes()
+        val other = AesGcmVault.generateKeyBytes()
+        val blob = AesGcmVault.encrypt(key, "secret".toByteArray())
+        var threw = false
+        try { AesGcmVault.decrypt(other, blob) } catch (_: Exception) { threw = true }
+        assertTrue(threw, "wrong key must fail auth")
+    }
+    check("aes-gcm aad mismatch fails") {
+        val key = AesGcmVault.generateKeyBytes()
+        val blob = AesGcmVault.encrypt(key, "v".toByteArray(), aad="a".toByteArray())
+        var threw = false
+        try { AesGcmVault.decrypt(key, blob, aad="b".toByteArray()) } catch (_: Exception) { threw = true }
+        assertTrue(threw, "aad must be authenticated")
+    }
+    check("pbkdf2 is deterministic") {
+        val salt = ByteArray(16) { it.toByte() }
+        val a = AesGcmVault.deriveKey("1234".toCharArray(), salt, 1000)
+        val b = AesGcmVault.deriveKey("1234".toCharArray(), salt, 1000)
+        assertTrue(a.contentEquals(b), "same inputs -> same key")
+        assertTrue(!a.contentEquals(AesGcmVault.deriveKey("1235".toCharArray(), salt, 1000)), "different pin differs")
+    }
+    check("pin create/verify") {
+        val verifier = PinVerifier(iterations = 1000)
+        val record = verifier.create("4821")
+        assertTrue(verifier.verify("4821", record), "correct pin accepted")
+        assertTrue(!verifier.verify("4822", record), "wrong pin rejected")
+        assertTrue(!verifier.verify("12", record), "short pin rejected")
+        var threw = false
+        try { verifier.create("abcd") } catch (_: IllegalArgumentException) { threw = true }
+        assertTrue(threw, "non-digit pin rejected")
+    }
+    check("keychain + encrypted store roundtrip") {
+        val keyFile = File(tmp, "master.key")
+        val storeFile = File(tmp, "secrets.dat")
+        val chain = FileKeychainStore(keyFile)
+        val key = chain.getOrCreateKey()
+        assertEquals(32, key.size, "master key size")
+        val store = EncryptedFileStore(storeFile, FileKeychainStore(keyFile))
+        store.put("openai", "sk-test-123")
+        assertEquals("sk-test-123", store.get("openai"))
+        // Re-open with same keychain: value survives.
+        val store2 = EncryptedFileStore(storeFile, FileKeychainStore(keyFile))
+        assertEquals("sk-test-123", store2.get("openai"))
+        // Tamper: flip one hex char -> fail closed (null).
+        val raw = storeFile.readText()
+        assertTrue(raw.contains("="), "store has entries")
+        val lines = raw.lines().filter { '=' in it && !it.startsWith("version") }
+        val (name, hex) = lines.first().split("=", limit = 2)
+        val tampered = if (hex[0] != '0') "0" + hex.substring(1) else "1" + hex.substring(1)
+        storeFile.writeText(raw.replaceFirst("$name=$hex", "$name=$tampered"))
+        val store3 = EncryptedFileStore(storeFile, FileKeychainStore(keyFile))
+        assertEquals(null, store3.get(name), "tampered entry must fail closed")
+        store.remove("openai")
+        assertEquals(null, EncryptedFileStore(storeFile, FileKeychainStore(keyFile)).get("openai"))
+    }
+}
+
+private fun dataTests() {
+    println("== data ==")
+    val tmp = Files.createTempDirectory("st-data").toFile()
+    check("history order, cap, search, delete") {
+        val repo = FileHistoryRepository(File(tmp, "history.json"), maxEntries = 3)
+        for (i in 1..4) {
+            repo.add(HistoryEntry("id$i", i.toLong(), "en", "es", "input $i", "salida $i", "NMT"))
+        }
+        assertEquals(3, repo.size(), "cap enforced")
+        assertEquals("id4", repo.recent(1).first().id, "newest first")
+        assertTrue(repo.search("salida 2").isNotEmpty(), "search output")
+        assertTrue(repo.search("input 1").isEmpty(), "evicted entry gone")
+        repo.delete("id4")
+        assertEquals(2, repo.size(), "delete works")
+        repo.clear()
+        assertEquals(0, repo.size(), "clear works")
+    }
+    check("history survives reload") {
+        val f = File(tmp, "h2.json")
+        FileHistoryRepository(f).add(HistoryEntry("a", 1, "en", "es", "x", "y", "NMT"))
+        assertEquals(1, FileHistoryRepository(f).size(), "persisted")
+    }
+    check("torn history file tolerated") {
+        val f = File(tmp, "h3.json")
+        f.parentFile.mkdirs()
+        f.writeText("{not json")
+        assertEquals(0, FileHistoryRepository(f).size(), "corrupt -> empty")
+        JsonFileStore.write(f, com.stealthtranslate.core.json.JsonValue.str("wrong-shape"))
+        assertEquals(0, FileHistoryRepository(f).size(), "wrong shape -> empty")
+    }
+    check("favorites roundtrip") {
+        val repo = FileFavoritesRepository(File(tmp, "fav.json"))
+        repo.add(FavoriteEntry("f1", 1, "en", "es", "hello", "hola"))
+        repo.add(FavoriteEntry("f2", 2, "ca", "es", "català", "catalán"))
+        assertEquals(2, repo.all().size)
+        repo.remove("f1")
+        assertEquals(listOf("f2"), repo.all().map { it.id })
+        repo.clear()
+        assertTrue(repo.all().isEmpty(), "cleared")
+    }
+    check("glossary roundtrip") {
+        val repo = FileGlossaryRepository(File(tmp, "gloss.json"))
+        val g = Glossary("g1", "Medicina", Languages.ENGLISH, Languages.SPANISH,
+            listOf(GlossaryEntry("heart", "corazón"), GlossaryEntry("Liver", "hígado", caseSensitive = true)))
+        repo.save(g)
+        val loaded = repo.get("g1")!!
+        assertEquals("Medicina", loaded.name)
+        assertEquals(2, loaded.entries.size)
+        assertEquals("corazón", loaded.entries[0].target)
+        assertTrue(loaded.entries[1].caseSensitive, "flag preserved")
+        repo.delete("g1")
+        assertEquals(null, repo.get("g1"))
+    }
+    check("settings typed access") {
+        val repo = FileSettingsRepository(File(tmp, "settings.json"))
+        assertEquals(true, repo.getBoolean("offline_only", true), "default")
+        repo.putBoolean("offline_only", false)
+        repo.putString("theme", "amoled")
+        repo.putInt("font_scale", 120)
+        val reloaded = FileSettingsRepository(File(tmp, "settings.json"))
+        assertEquals(false, reloaded.getBoolean("offline_only", true))
+        assertEquals("amoled", reloaded.getString("theme", "system"))
+        assertEquals(120, reloaded.getInt("font_scale", 100))
+        reloaded.clear()
+        assertEquals(true, FileSettingsRepository(File(tmp, "settings.json")).getBoolean("offline_only", true))
+    }
+    check("connection log appends and never stores text") {
+        val f = File(tmp, "conn.jsonl")
+        val log = FileConnectionLog(f)
+        log.record(ConnectionEvent(1, "LOCAL_NMT", 100, 120, 42, "ok"))
+        log.record(ConnectionEvent(2, "REMOTE", 100, 120, 90, "error"))
+        val events = log.recent()
+        assertEquals(2, events.size)
+        assertEquals("LOCAL_NMT", events[1].engine) // most recent first
+        val raw = f.readText()
+        assertTrue(!raw.contains("hola") && !raw.contains("input"), "no text in log")
+        log.clear()
+        assertTrue(log.recent().isEmpty(), "cleared")
+    }
+}
+
+private open class FakeEngine(
+    override val kind: EngineKind,
+    private val available: Boolean = true,
+    private val styles: Set<TranslationStyle> = setOf(TranslationStyle.STANDARD),
+    private val behavior: (TranslationRequest) -> String = { "OUT:${it.text}" },
+) : TranslationEngine {
+    var translateCalls = 0
+    override val displayName: String = "fake-$kind"
+    override fun isAvailable(): Boolean = available
+    override fun supportedStyles(): Set<TranslationStyle> = styles
+    override fun supports(source: com.stealthtranslate.core.model.Language, target: com.stealthtranslate.core.model.Language) = true
+    override suspend fun translate(request: TranslationRequest): TranslationResult {
+        translateCalls++
+        return TranslationResult(text = behavior(request), engineUsed = kind)
+    }
+}
+
+private suspend fun runServiceChecks() {
+    check("offline-only blocks remote before dispatch") {
+        val remote = FakeEngine(EngineKind.REMOTE)
+        val service = TranslationService(
+            policy = EnginePolicy(allowRemote = true),
+            models = object : InstalledModels {
+                override fun installedNmtPairs() = setOf("en" to "es")
+                override fun hasLocalLlm() = false
+            },
+            engines = mapOf(EngineKind.REMOTE to remote),
+        )
+        service.offlineOnly = true
+        var threw: TranslationException? = null
+        try {
+            kotlinx.coroutines.runBlocking {
+                service.translate(TranslationRequest("hola", target = Languages.ENGLISH, engine = EngineChoice.REMOTE))
+            }
+        } catch (e: TranslationException) { threw = e }
+        assertTrue(threw is TranslationException.NetworkBlocked, "expected NetworkBlocked, got $threw")
+        assertEquals(0, remote.translateCalls, "remote engine never invoked")
+    }
+    check("auto routes to local NMT and applies glossary") {
+        val nmt = FakeEngine(EngineKind.LOCAL_NMT) { r -> r.text.uppercase() }
+        val glossaries = FileGlossaryRepository(File(Files.createTempDirectory("st-svc").toFile(), "g.json"))
+        glossaries.save(Glossary("g1", "T", Languages.ENGLISH, Languages.SPANISH,
+            listOf(GlossaryEntry("heart", "corazón"))))
+        val service = TranslationService(
+            policy = EnginePolicy(),
+            models = object : InstalledModels {
+                override fun installedNmtPairs() = setOf("en" to "es")
+                override fun hasLocalLlm() = false
+            },
+            engines = mapOf(EngineKind.LOCAL_NMT to nmt),
+            glossaries = glossaries,
+        )
+        service.offlineOnly = true
+        val result = kotlinx.coroutines.runBlocking {
+            service.translate(TranslationRequest("my heart", target = Languages.SPANISH, glossaryId = "g1"))
+        }
+        assertEquals(1, nmt.translateCalls)
+        // The engine only saw the opaque token; the canonical glossary target
+        // is restored afterwards with its original casing.
+        assertTrue(result.text.contains("corazón"), "glossary term restored: ${result.text}")
+        assertTrue(!result.text.contains("heart"), "raw term never reached output: ${result.text}")
+        assertTrue(result.warnings.contains(WarningCode.GLOSSARY_APPLIED), "warning surfaced")
+    }
+    check("local failure does not fall back to remote") {
+        val remote = FakeEngine(EngineKind.REMOTE)
+        val nmt = object : FakeEngine(EngineKind.LOCAL_NMT) {
+            override suspend fun translate(request: TranslationRequest): TranslationResult {
+                translateCalls++
+                throw TranslationException.EngineUnavailable(EngineKind.LOCAL_NMT, "boom")
+            }
+        }
+        val service = TranslationService(
+            policy = EnginePolicy(allowRemote = true),
+            models = object : InstalledModels {
+                override fun installedNmtPairs() = setOf("en" to "es")
+                override fun hasLocalLlm() = false
+            },
+            engines = mapOf(EngineKind.LOCAL_NMT to nmt, EngineKind.REMOTE to remote),
+        )
+        service.offlineOnly = false
+        var threw: TranslationException? = null
+        try {
+            kotlinx.coroutines.runBlocking {
+                service.translate(TranslationRequest("hola", source = Languages.ENGLISH, target = Languages.SPANISH))
+            }
+        } catch (e: TranslationException) { threw = e }
+        assertTrue(threw is TranslationException.EngineUnavailable, "propagates local failure")
+        assertEquals(0, remote.translateCalls, "no silent remote fallback")
+    }
+    check("unsupported style warning") {
+        val nmt = FakeEngine(EngineKind.LOCAL_NMT, styles = setOf(TranslationStyle.STANDARD))
+        val service = TranslationService(
+            policy = EnginePolicy(),
+            models = object : InstalledModels {
+                override fun installedNmtPairs() = setOf("en" to "es")
+                override fun hasLocalLlm() = false
+            },
+            engines = mapOf(EngineKind.LOCAL_NMT to nmt),
+        )
+        val result = kotlinx.coroutines.runBlocking {
+            service.translate(
+                TranslationRequest("text", source = Languages.ENGLISH, target = Languages.SPANISH, style = TranslationStyle.LITERARY),
+            )
+        }
+        assertTrue(result.warnings.contains(WarningCode.STYLE_NOT_SUPPORTED_BY_ENGINE), "style warning")
+    }
+    check("connection log records engine runs") {
+        val log = FileConnectionLog(File(Files.createTempDirectory("st-log").toFile(), "c.jsonl"))
+        val nmt = FakeEngine(EngineKind.LOCAL_NMT)
+        val service = TranslationService(
+            policy = EnginePolicy(),
+            models = object : InstalledModels {
+                override fun installedNmtPairs() = setOf("en" to "es")
+                override fun hasLocalLlm() = false
+            },
+            engines = mapOf(EngineKind.LOCAL_NMT to nmt),
+            connectionLog = log,
+        )
+        kotlinx.coroutines.runBlocking {
+            service.translate(TranslationRequest("hi", source = Languages.ENGLISH, target = Languages.SPANISH))
+        }
+        val events = log.recent()
+        assertEquals(1, events.size)
+        assertEquals("LOCAL_NMT", events[0].engine)
+        assertTrue(events[0].bytesIn > 0 && events[0].bytesOut > 0, "sizes recorded")
+        assertTrue(events[0].outcome == "ok", "outcome recorded")
+    }
+}
+
+private fun serviceTests() {
+    println("== service ==")
+    kotlinx.coroutines.runBlocking { runServiceChecks() }
 }

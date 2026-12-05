@@ -18,16 +18,31 @@ OUT="${OUT:-/tmp/stealthtranslate-tests}"
 rm -rf "$OUT"
 mkdir -p "$OUT"
 
+STDLIB="$(dirname "$KOTLINC")/../lib/kotlin-stdlib.jar"
+COROUT="$(dirname "$KOTLINC")/../lib/kotlinx-coroutines-core-jvm.jar"
+CP="$STDLIB"
+[ -f "$COROUT" ] && CP="$CP:$COROUT"
+
 echo "Compiling pure modules + tests..."
+set +e
 "$KOTLINC" \
+  -cp "$CP" \
   "$ROOT/core/model/src/main/kotlin" \
   "$ROOT/core/json/src/main/kotlin" \
   "$ROOT/core/langdetect/src/main/kotlin" \
   "$ROOT/core/domain/src/main/kotlin" \
   "$ROOT/core/text/src/main/kotlin" \
+  "$ROOT/core/security/src/main/kotlin" \
+  "$ROOT/core/data/src/main/kotlin" \
+  "$ROOT/engine/router/src/main/kotlin" \
   "$ROOT/tools/local-tests" \
-  -d "$OUT" 2>&1 | grep -v '^warning:' || true
+  -d "$OUT" 2>&1 | grep -v '^warning:'
+rc=${PIPESTATUS[0]}
+set -e
+if [ "$rc" -ne 0 ]; then
+  echo "COMPILE FAILED (kotlinc exit $rc)" >&2
+  exit 1
+fi
 
 echo "Running tests..."
-STDLIB="$(dirname "$KOTLINC")/../lib/kotlin-stdlib.jar"
-java -cp "$OUT:$STDLIB" AllTestsKt
+java -cp "$OUT:$CP" AllTestsKt
