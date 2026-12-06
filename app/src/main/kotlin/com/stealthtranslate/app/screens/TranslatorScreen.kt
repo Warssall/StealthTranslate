@@ -1,6 +1,7 @@
 package com.stealthtranslate.app.screens
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -18,14 +19,11 @@ import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ExposedDropdownMenuBox
-import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.MenuAnchorType
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -241,7 +239,6 @@ fun TranslatorScreen(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun LanguageDropdown(
     label: String,
@@ -252,16 +249,23 @@ private fun LanguageDropdown(
 ) {
     var open by remember { mutableStateOf(false) }
     val display = selected?.nativeName ?: if (includeAuto) "Detectar" else "—"
-    ExposedDropdownMenuBox(expanded = open, onExpandedChange = { open = it }, modifier = modifier) {
+    Box(modifier = modifier) {
         OutlinedTextField(
             value = display,
             onValueChange = {},
             readOnly = true,
             label = { Text(label) },
-            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = open) },
-            modifier = Modifier.menuAnchor(MenuAnchorType.PrimaryNotEditable),
+            trailingIcon = {
+                IconButton(onClick = { open = true }) {
+                    Icon(
+                        androidx.compose.material.icons.Icons.Filled.ArrowDropDown,
+                        contentDescription = "Abrir lista",
+                    )
+                }
+            },
+            modifier = Modifier.fillMaxWidth(),
         )
-        ExposedDropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
             if (includeAuto) {
                 DropdownMenuItem(
                     text = { Text("Detectar automáticamente") },
@@ -278,22 +282,26 @@ private fun LanguageDropdown(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun StyleDropdown(selected: TranslationStyle, onSelect: (TranslationStyle) -> Unit) {
     var open by remember { mutableStateOf(false) }
-    ExposedDropdownMenuBox(expanded = open, onExpandedChange = { open = it }) {
+    Box {
         OutlinedTextField(
             value = selected.labelEs,
             onValueChange = {},
             readOnly = true,
             label = { Text("Estilo") },
-            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = open) },
-            modifier = Modifier
-                .fillMaxWidth()
-                .menuAnchor(MenuAnchorType.PrimaryNotEditable),
+            trailingIcon = {
+                IconButton(onClick = { open = true }) {
+                    Icon(
+                        androidx.compose.material.icons.Icons.Filled.ArrowDropDown,
+                        contentDescription = "Abrir lista",
+                    )
+                }
+            },
+            modifier = Modifier.fillMaxWidth(),
         )
-        ExposedDropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
             TranslationStyle.entries.forEach { style ->
                 DropdownMenuItem(
                     text = { Text(style.labelEs) },
