@@ -50,7 +50,7 @@ object Biometrics {
             val prompt = BiometricPrompt(activity, executor, callback)
             val info = BiometricPrompt.PromptInfo.Builder()
                 .setTitle("Desbloquear StealthTranslate")
-                .setSubtitleText("Confirma tu identidad para abrir la app")
+                .setSubtitle("Confirma tu identidad para abrir la app")
                 .setNegativeButtonText("Usar PIN")
                 .build()
             prompt.authenticate(info)
