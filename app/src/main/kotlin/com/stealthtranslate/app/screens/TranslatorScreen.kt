@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Send
@@ -258,7 +259,7 @@ private fun LanguageDropdown(
             trailingIcon = {
                 IconButton(onClick = { open = true }) {
                     Icon(
-                        androidx.compose.material.icons.Icons.Filled.ArrowDropDown,
+                        Icons.Filled.ArrowDropDown,
                         contentDescription = "Abrir lista",
                     )
                 }
@@ -294,7 +295,7 @@ private fun StyleDropdown(selected: TranslationStyle, onSelect: (TranslationStyl
             trailingIcon = {
                 IconButton(onClick = { open = true }) {
                     Icon(
-                        androidx.compose.material.icons.Icons.Filled.ArrowDropDown,
+                        Icons.Filled.ArrowDropDown,
                         contentDescription = "Abrir lista",
                     )
                 }

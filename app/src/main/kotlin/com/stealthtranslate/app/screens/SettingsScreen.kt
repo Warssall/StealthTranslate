@@ -216,7 +216,7 @@ fun SettingsScreen(
             title = { Text("Registro de conexiones") },
             text = {
                 Column(
-                    verticalScroll(rememberScrollState()),
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     if (entries.isEmpty()) {

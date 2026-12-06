@@ -68,7 +68,6 @@ fun AppRoot(
         PinGate(
             record = pinRecord,
             onUnlocked = { unlocked = true },
-            modifier = Modifier.padding(padding),
         )
         return
     }
