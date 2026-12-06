@@ -50,13 +50,32 @@ class AppContainer(context: Context) {
 
     val bergamot = BergamotEngine(root)
 
-    /** Active GGUF for Modo 2 (set by the library screen after import). */
+    /** Active GGUF for Modo 2 (set by the library screen after import).
+     *  Cached so every service rebuild reuses one engine instance (the model
+     *  loads lazily on first translate and must not be loaded twice). */
+    @Volatile
+    private var llamaCache: LlamaEngine? = null
+    @Volatile
+    private var llamaPath: String? = null
+
     val llama: LlamaEngine?
         get() {
             val path = settings.getString("llm_active_path", "") ?: ""
-            if (path.isBlank()) return null
+            if (path.isBlank()) {
+                llamaCache = null
+                llamaPath = null
+                return null
+            }
             val f = File(path)
-            return if (f.isFile && f.length() > 0) LlamaEngine(f) else null
+            if (!f.isFile || f.length() <= 0L) return null
+            synchronized(this) {
+                if (llamaPath != path || llamaCache == null) {
+                    llamaCache?.close()
+                    llamaCache = LlamaEngine(f)
+                    llamaPath = path
+                }
+                return llamaCache
+            }
         }
 
     val installedModels: InstalledModels get() = modelInstaller.installedModels()
