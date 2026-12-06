@@ -24,18 +24,23 @@ class VoskAsr private constructor(
     fun feed(pcm: ByteArray, offset: Int, length: Int): Boolean {
         if (closed.get()) return false
         return try {
-            recognizer.acceptWaveform(pcm, offset, length)
+            // vosk-android 0.3.75 exposes acceptWaveForm(data, len) — no offset.
+            if (offset == 0 && length == pcm.size) {
+                recognizer.acceptWaveForm(pcm, length)
+            } else {
+                recognizer.acceptWaveForm(pcm.copyOfRange(offset, offset + length), length)
+            }
         } catch (_: Exception) {
             false
         }
     }
 
-    fun partialResult(): String = runCatching { recognizer.partialResult() }.getOrDefault("""{"partial":""}""")
+    fun partialResult(): String = runCatching { recognizer.getPartialResult() }.getOrDefault("""{"partial":""}""")
 
-    fun finalResult(): String = runCatching { recognizer.result() }.getOrDefault("""{"text":""}""")
+    fun finalResult(): String = runCatching { recognizer.getResult() }.getOrDefault("""{"text":""}""")
 
     /** Flushes the current utterance and returns its final text JSON. */
-    fun finish(): String = runCatching { recognizer.finalResult() }.getOrDefault("""{"text":""}""")
+    fun finish(): String = runCatching { recognizer.getFinalResult() }.getOrDefault("""{"text":""}""")
 
     fun close() {
         if (closed.compareAndSet(false, false)) {
@@ -89,7 +94,7 @@ class VoskAsr private constructor(
         fun open(modelDir: File): VoskAsr? {
             if (!modelDir.isDirectory) return null
             return try {
-                runCatching { org.vosk.Vosk.SetLogLevel(-1) }
+                runCatching { org.vosk.LibVosk.vosk_set_log_level(-1) }
                 val model = Model(modelDir.absolutePath)
                 val recognizer = Recognizer(model, SAMPLE_RATE.toFloat())
                 VoskAsr(model, recognizer, modelDir.absolutePath)

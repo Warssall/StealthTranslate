@@ -23,7 +23,8 @@ android {
 
 dependencies {
     api(project(":core:model"))
-    implementation(libs.vosk.android)
-    implementation(libs.jna)
+    // Official vosk-android-demo pattern: force AAR packaging (native .so).
+    implementation("com.alphacephei:vosk-android:${libs.versions.vosk.get()}@aar")
+    implementation("net.java.dev.jna:jna:${libs.versions.jna.get()}@aar")
     implementation(libs.kotlinx.coroutines.android)
 }
