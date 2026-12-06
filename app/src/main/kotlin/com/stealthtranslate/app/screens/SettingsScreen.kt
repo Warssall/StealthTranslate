@@ -24,9 +24,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.stealthtranslate.app.AppContainer
+import com.stealthtranslate.app.Biometrics
 import com.stealthtranslate.core.data.FileHistoryRepository
 import com.stealthtranslate.core.security.PinVerifier
 import com.stealthtranslate.core.ui.HintText
@@ -45,6 +47,7 @@ fun SettingsScreen(
     modifier: Modifier = Modifier,
 ) {
     val settings = container.settings
+    val context = LocalContext.current
     var offlineOnly by remember {
         mutableStateOf(settings.getBoolean(AppContainer.KEY_OFFLINE_ONLY, true))
     }
@@ -139,6 +142,31 @@ fun SettingsScreen(
                     container.secrets.remove(AppContainer.KEY_PIN_RECORD)
                 }
             }
+            // Biometric launch gate (only meaningful together with the PIN gate).
+            var biometricOn by remember {
+                mutableStateOf(settings.getBoolean(AppContainer.KEY_BIOMETRIC_ENABLED, false))
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("Desbloqueo con huella/rostro", modifier = Modifier.weight(1f))
+                Switch(
+                    checked = biometricOn,
+                    enabled = pinEnabled && Biometrics.canAuthenticate(context),
+                    onCheckedChange = { on ->
+                        biometricOn = on
+                        settings.putBoolean(AppContainer.KEY_BIOMETRIC_ENABLED, on)
+                    },
+                )
+            }
+            if (!Biometrics.canAuthenticate(context)) {
+                Text(
+                    "El dispositivo no ofrece biometría apta.",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+
             OutlinedButton(onClick = { showLog = true }, modifier = Modifier.fillMaxWidth()) {
                 Text("Ver registro de conexiones locales")
             }

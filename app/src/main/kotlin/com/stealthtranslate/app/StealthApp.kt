@@ -158,6 +158,7 @@ class AppContainer(context: Context) {
         const val KEY_THEME_MODE = "theme_mode"
         const val KEY_DYNAMIC_COLOR = "dynamic_color"
         const val KEY_PIN_ENABLED = "pin_enabled"
+        const val KEY_BIOMETRIC_ENABLED = "biometric_enabled"
         const val KEY_PIN_RECORD = "pin_record"
         const val KEY_REMOTE_PROVIDER = "remote_provider"
         const val KEY_REMOTE_URL = "remote_url"

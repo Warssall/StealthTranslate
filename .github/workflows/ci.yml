@@ -135,6 +135,7 @@ jobs:
           cat SHA256SUMS.txt
 
       - name: Verify variant guarantees + publish release
+        if: github.event_name == 'push' # one publisher: PR-sync runs must not race the release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

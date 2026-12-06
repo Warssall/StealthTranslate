@@ -15,6 +15,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -25,6 +26,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -65,9 +67,23 @@ fun AppRoot(
     val requirePin = container.settings.getBoolean(AppContainer.KEY_PIN_ENABLED, false) && pinRecord != null
     var unlocked by rememberSaveable { mutableStateOf(!requirePin) }
     if (!unlocked && pinRecord != null) {
+        val context = LocalContext.current
+        val bioEnabled = container.settings.getBoolean(AppContainer.KEY_BIOMETRIC_ENABLED, false) &&
+            Biometrics.canAuthenticate(context)
+        val launchBiometric: () -> Unit = {
+            val activity = context as? androidx.fragment.app.FragmentActivity
+            if (activity != null) {
+                Biometrics.prompt(activity, onSucceeded = { unlocked = true }, onFailed = { })
+            }
+        }
+        if (bioEnabled) {
+            androidx.compose.runtime.LaunchedEffect(Unit) { launchBiometric() }
+        }
         PinGate(
             record = pinRecord,
             onUnlocked = { unlocked = true },
+            biometricAvailable = bioEnabled,
+            onBiometric = launchBiometric,
         )
         return
     }
@@ -112,6 +128,8 @@ private fun PinGate(
     record: com.stealthtranslate.core.security.PinVerifier.PinRecord,
     onUnlocked: () -> Unit,
     modifier: Modifier = Modifier,
+    biometricAvailable: Boolean = false,
+    onBiometric: () -> Unit = {},
 ) {
     var pin by remember { mutableStateOf("") }
     var error by remember { mutableStateOf(false) }
@@ -146,5 +164,11 @@ private fun PinGate(
                 }
             },
         ) { Text("Desbloquear") }
+        if (biometricAvailable) {
+            Spacer(modifier = Modifier.height(8.dp))
+            OutlinedButton(onClick = onBiometric, modifier = Modifier.fillMaxWidth()) {
+                Text("Usar huella/rostro")
+            }
+        }
     }
 }
