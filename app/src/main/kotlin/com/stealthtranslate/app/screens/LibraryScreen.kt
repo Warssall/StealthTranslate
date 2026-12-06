@@ -5,6 +5,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -33,19 +34,22 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier.Modifier
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.stealthtranslate.app.AppContainer
+import com.stealthtranslate.core.data.FavoriteEntry
 import com.stealthtranslate.core.data.HistoryEntry
 import com.stealthtranslate.core.domain.Glossary
 import com.stealthtranslate.core.domain.GlossaryEntry
+import com.stealthtranslate.core.model.ModelDescriptor
 import com.stealthtranslate.core.ui.EmptyState
 import com.stealthtranslate.core.ui.HintText
 import com.stealthtranslate.modelmanager.Catalog
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.security.MessageDigest
 
 @Composable
 fun LibraryScreen(container: AppContainer, modifier: Modifier = Modifier) {
@@ -68,65 +72,81 @@ fun LibraryScreen(container: AppContainer, modifier: Modifier = Modifier) {
 
 /* -------------------------------------------------------------- Modelos */
 
+private fun sha256Hex(bytes: ByteArray): String =
+    MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+
 @Composable
 private fun ModelsTab(container: AppContainer) {
     val scope = rememberCoroutineScope()
-    var installing by remember { mutableStateOf<Catalog.Artifact?>(null) }
-    var progress by remember { mutableStateOf<Float?>(null) }
-    var message by remember { mutableStateOf<String?>(null) }
     val context = LocalContext.current
-    val installed = remember(container.settings.getString(AppContainer.KEY_OFFLINE_ONLY, "true")) {
-        runCatching { container.modelInstaller.installedModels() }.getOrDefault(
-            com.stealthtranslate.core.domain.InstalledModels(emptyMap(), emptyMap()),
-        )
+    var message by remember { mutableStateOf<String?>(null) }
+    var busyId by remember { mutableStateOf<String?>(null) }
+    var progress by remember { mutableStateOf<Float?>(null) }
+    var refresh by remember { mutableIntStateOf(0) }
+
+    // One row per descriptor (several routes share the same files).
+    val descriptors: List<Pair<ModelDescriptor, Catalog.Route>> = remember {
+        val seen = HashSet<String>()
+        buildList {
+            for (route in container.catalog.routes) {
+                if (seen.add(route.descriptor.id)) add(route.descriptor to route)
+            }
+        }
     }
 
-    // SAF picker: import .traineddata/.gz/.spm packs (Offline edition path).
-    val importLauncher = rememberLauncherForActivityResult(
+    val installedPairs = remember(refresh) {
+        runCatching { container.modelInstaller.installedModels().installedNmtPairs() }
+            .getOrDefault(emptySet())
+    }
+
+    // SAF: import complete packs (.traineddata/.spm/.gz as named in the catalog).
+    val packLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenMultipleDocuments(),
     ) { uris: List<Uri> ->
         if (uris.isEmpty()) return@rememberLauncherForActivityResult
         scope.launch {
             message = null
-            installing = null
             try {
-                val files = withContext(Dispatchers.IO) {
+                val picked: Map<String, ByteArray> = withContext(Dispatchers.IO) {
                     uris.mapNotNull { uri ->
-                        val name = uri.lastPathSegment?.substringAfterLast('/') ?: "import.bin"
-                        val tmp = java.io.File(container.root, "imports/$name")
-                        tmp.parentFile?.mkdirs()
-                        context.contentResolver.openInputStream(uri)?.use { input ->
-                            tmp.outputStream().use { output -> input.copyTo(output) }
-                        } ?: return@mapNotNull null
-                        tmp
+                        val name = uri.lastPathSegment?.substringAfterLast('/') ?: return@mapNotNull null
+                        val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                            ?: return@mapNotNull null
+                        name to bytes
+                    }.toMap()
+                }
+                if (picked.isEmpty()) {
+                    message = "No se pudo leer ningún archivo"
+                    return@launch
+                }
+                val byName = descriptors.firstOrNull { (d, _) ->
+                    d.artifacts.isNotEmpty() && d.artifacts.all { picked.containsKey(it.fileName) }
+                }
+                val byHash = byName ?: descriptors.firstOrNull { (d, _) ->
+                    d.artifacts.isNotEmpty() && d.artifacts.all { a ->
+                        val sha = a.sha256 ?: return@firstOrNull false
+                        picked.values.any { sha256Hex(it).equals(sha, ignoreCase = true) }
                     }
                 }
-                val report = withContext(Dispatchers.IO) {
-                    container.modelInstaller.installFromFiles(
-                        files,
-                        sha256Lookup = { bytes ->
-                            container.catalog.artifacts.firstOrNull {
-                                it.sha256.equals(
-                                    java.security.MessageDigest.getInstance("SHA-256")
-                                        .digest(bytes)
-                                        .joinToString("") { b -> "%02x".format(b) },
-                                    ignoreCase = true,
-                                )
-                            }?.sha256
-                        },
-                    )
+                val target = byHash?.first
+                if (target == null) {
+                    message = "Los archivos elegidos no forman un paquete completo del catálogo"
+                    return@launch
                 }
-                message = buildString {
-                    append("Instalados: ${report.installed.size}")
-                    if (report.failed.isNotEmpty()) {
-                        append(" · fallidos: ${report.failed.joinToString { it.entry.artifact.fileName }}")
-                    }
+                val files = target.artifacts.mapNotNull { a ->
+                    picked[a.fileName]?.let { a.fileName to it }
+                        ?: picked.entries.firstOrNull { sha256Hex(it.value).equals(a.sha256, true) }
+                            ?.let { a.fileName to it.value }
+                }.toMap()
+                withContext(Dispatchers.IO) {
+                    container.modelInstaller.installFromFiles(target, files)
                 }
-                files.forEach { it.delete() }
+                message = "Instalado: ${target.displayName}"
+                refresh++
             } catch (e: Exception) {
                 message = "Error al importar: ${e.message}"
             } finally {
-                installing = null
+                busyId = null
                 progress = null
             }
         }
@@ -151,81 +171,102 @@ private fun ModelsTab(container: AppContainer) {
                 }
                 container.refreshPolicy()
                 message = "GGUF activo: $name"
+                refresh++
             } catch (e: Exception) {
                 message = "Error al importar GGUF: ${e.message}"
             }
         }
     }
 
+    val offlineOnly = container.settings.getBoolean(AppContainer.KEY_OFFLINE_ONLY, true)
+    val canDownload = container.isHybrid && !offlineOnly
+
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp),
+        contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         item {
             Text("Paquetes de traducción (NMT)", style = MaterialTheme.typography.titleMedium)
             HintText(
                 "Ninguna descarga es automática: pulsa para instalar o importa archivos. " +
-                    "La verificación SHA-256 es obligatoria. Los LLM se importan como .gguf.",
+                    "La verificación SHA-256 es obligatoria.",
             )
         }
-        items(container.catalog.artifacts, key = { it.fileName }) { artifact ->
-            val isInstalled = installed.models[artifact.role]?.contains(artifact.fileName) == true
+        items(descriptors, key = { it.first.id }) { (descriptor, route) ->
+            val installed = installedPairs.contains(route.source to route.target) ||
+                installedPairs.contains(route.target to route.source)
             Card(modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Text(artifact.name, style = MaterialTheme.typography.bodyLarge)
+                            Text(descriptor.displayName, style = MaterialTheme.typography.bodyLarge)
                             Text(
-                                "${artifact.role} · RAM≈${artifact.recommendedMemoryMb} MB · ${artifact.license}",
+                                "${route.source} → ${route.target} · " +
+                                    "RAM≈${descriptor.recommendedRamBytes / (1024 * 1024)} MB · " +
+                                    descriptor.license,
                                 style = MaterialTheme.typography.bodySmall,
                             )
                         }
-                        if (isInstalled) {
-                            Text("✓ instalado", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelMedium)
+                        if (installed) {
+                            Text(
+                                "✓ instalado",
+                                color = MaterialTheme.colorScheme.primary,
+                                style = MaterialTheme.typography.labelMedium,
+                            )
                         }
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        if (!isInstalled && container.isHybrid &&
-                            !container.settings.getBoolean(AppContainer.KEY_OFFLINE_ONLY, true)
-                        ) {
-                            Button(
+                        if (installed) {
+                            OutlinedButton(
                                 onClick = {
-                                    installing = artifact
-                                    progress = null
                                     scope.launch {
-                                        try {
-                                            val report = withContext(Dispatchers.IO) {
-                                                container.modelInstaller.installByDownload(
-                                                    artifact = artifact,
-                                                    connectionLog = container.connectionLog,
-                                                    expectedSha256 = artifact.sha256,
-                                                ) { p -> progress = p }
-                                            }
-                                            message = if (report.status == com.stealthtranslate.modelmanager.InstallStatus.INSTALLED) {
-                                                "Instalado: ${artifact.name}"
-                                            } else {
-                                                "Fallo: ${report.status}"
-                                            }
-                                        } catch (e: Exception) {
-                                            message = "Fallo: ${e.message}"
-                                        } finally {
-                                            installing = null
-                                            progress = null
+                                        withContext(Dispatchers.IO) {
+                                            container.modelInstaller.uninstall(descriptor)
                                         }
+                                        message = "Desinstalado: ${descriptor.displayName}"
+                                        refresh++
                                     }
                                 },
-                                enabled = installing == null,
-                            ) { Text("Descargar") }
-                        }
-                        if (!isInstalled) {
-                            OutlinedButton(onClick = {
-                                importLauncher.launch(arrayOf("*/*"))
-                            }, enabled = installing == null) { Text("Importar") }
+                                enabled = busyId == null,
+                            ) { Text("Desinstalar") }
+                        } else {
+                            if (canDownload) {
+                                Button(
+                                    onClick = {
+                                        busyId = descriptor.id
+                                        progress = null
+                                        scope.launch {
+                                            try {
+                                                withContext(Dispatchers.IO) {
+                                                    container.modelInstaller.installByDownload(descriptor) { p ->
+                                                        progress = p
+                                                    }
+                                                }
+                                                message = "Instalado: ${descriptor.displayName}"
+                                                refresh++
+                                            } catch (e: Exception) {
+                                                message = "Fallo: ${e.message}"
+                                            } finally {
+                                                busyId = null
+                                                progress = null
+                                            }
+                                        }
+                                    },
+                                    enabled = busyId == null,
+                                ) { Text("Descargar") }
+                            }
+                            OutlinedButton(
+                                onClick = { packLauncher.launch(arrayOf("*/*")) },
+                                enabled = busyId == null,
+                            ) { Text("Importar") }
                         }
                     }
-                    if (installing == artifact && progress != null) {
-                        LinearProgressIndicator(progress = { progress!! }, modifier = Modifier.fillMaxWidth())
+                    if (busyId == descriptor.id && progress != null) {
+                        LinearProgressIndicator(
+                            progress = { progress ?: 0f },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
                     }
                 }
             }
@@ -235,8 +276,11 @@ private fun ModelsTab(container: AppContainer) {
             Text("Modelos locales de texto (GGUF)", style = MaterialTheme.typography.titleMedium)
             val activePath = container.settings.getString(AppContainer.KEY_LLM_PATH, "") ?: ""
             Text(
-                if (activePath.isBlank()) "Ningún GGUF activo. Importa uno para usar el Modo 2 (llama.cpp)."
-                else "Activo: $activePath",
+                if (activePath.isBlank()) {
+                    "Ningún GGUF activo. Importa uno para usar el Modo 2 (llama.cpp)."
+                } else {
+                    "Activo: $activePath"
+                },
                 style = MaterialTheme.typography.bodySmall,
             )
             OutlinedButton(
@@ -266,12 +310,16 @@ private fun HistoryTab(container: AppContainer) {
 
     Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-            OutlinedButton(onClick = {
-                scope.launch {
-                    withContext(Dispatchers.IO) { container.history.clear() }
-                    entries = emptyList()
-                }
-            }, modifier = Modifier.weight(1f)) { Text("Borrar todo") }
+            OutlinedButton(
+                onClick = {
+                    scope.launch {
+                        withContext(Dispatchers.IO) { container.history.clear() }
+                        entries = emptyList()
+                    }
+                },
+                enabled = entries.isNotEmpty(),
+                modifier = Modifier.weight(1f),
+            ) { Text("Borrar todo") }
         }
         if (entries.isEmpty()) {
             EmptyState("Sin historial (o modo incógnito activado).")
@@ -295,8 +343,8 @@ private fun HistoryTab(container: AppContainer) {
                                     scope.launch {
                                         withContext(Dispatchers.IO) {
                                             container.favorites.add(
-                                                com.stealthtranslate.core.data.FavoriteEntry(
-                                                    id = com.stealthtranslate.core.data.FileFavoritesRepository.newId(),
+                                                FavoriteEntry(
+                                                    id = java.util.UUID.randomUUID().toString(),
                                                     timestampMs = System.currentTimeMillis(),
                                                     sourceCode = e.sourceCode,
                                                     targetCode = e.targetCode,
@@ -351,7 +399,10 @@ private fun GlossariesTab(container: AppContainer) {
                                     list = list.filterNot { it.id == g.id }
                                 }) { Text("Borrar") }
                             }
-                            Text("${g.sourceLanguage.code} → ${g.targetLanguage.code} · ${g.entries.size} términos", style = MaterialTheme.typography.bodySmall)
+                            Text(
+                                "${g.sourceLanguage.code} → ${g.targetLanguage.code} · ${g.entries.size} términos",
+                                style = MaterialTheme.typography.bodySmall,
+                            )
                             g.entries.take(5).forEach {
                                 Text("${it.source} → ${it.target}", style = MaterialTheme.typography.bodySmall)
                             }
@@ -371,16 +422,18 @@ private fun GlossariesTab(container: AppContainer) {
                         val entries = lines.mapNotNull { line ->
                             val idx = line.indexOf('=')
                             if (idx <= 0) null
-                            else com.stealthtranslate.core.domain.GlossaryEntry(
+                            else GlossaryEntry(
                                 source = line.substring(0, idx).trim(),
                                 target = line.substring(idx + 1).trim(),
                             )
                         }.filter { it.source.isNotBlank() && it.target.isNotBlank() }
-                        val glossary = com.stealthtranslate.core.domain.Glossary(
+                        val glossary = Glossary(
                             id = java.util.UUID.randomUUID().toString(),
                             name = name,
-                            sourceLanguage = com.stealthtranslate.core.model.Languages.find(src) ?: com.stealthtranslate.core.model.Languages.SPANISH,
-                            targetLanguage = com.stealthtranslate.core.model.Languages.find(tgt) ?: com.stealthtranslate.core.model.Languages.ENGLISH,
+                            sourceLanguage = com.stealthtranslate.core.model.Languages.find(src)
+                                ?: com.stealthtranslate.core.model.Languages.SPANISH,
+                            targetLanguage = com.stealthtranslate.core.model.Languages.find(tgt)
+                                ?: com.stealthtranslate.core.model.Languages.ENGLISH,
                             entries = entries,
                         )
                         container.glossaries.save(glossary)
