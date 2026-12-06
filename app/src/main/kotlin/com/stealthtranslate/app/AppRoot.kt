@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Book
+import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Translate
 import androidx.compose.material3.Button
@@ -39,6 +40,7 @@ import com.stealthtranslate.app.screens.TranslatorScreen
 
 private enum class Dest(val label: String, val icon: ImageVector) {
     TRANSLATOR("Traducir", Icons.Filled.Translate),
+    DOCUMENTS("Docs", Icons.Filled.Description),
     LIBRARY("Biblioteca", Icons.Filled.Book),
     SETTINGS("Ajustes", Icons.Filled.Settings),
 }
@@ -109,6 +111,7 @@ fun AppRoot(
                 initialSharedText = initialSharedText,
                 modifier = Modifier.padding(padding),
             )
+            Dest.DOCUMENTS -> com.stealthtranslate.app.screens.DocumentsScreen(container)
             Dest.LIBRARY -> LibraryScreen(
                 container = container,
                 modifier = Modifier.padding(padding),
