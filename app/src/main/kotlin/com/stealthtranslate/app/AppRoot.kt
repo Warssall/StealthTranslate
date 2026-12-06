@@ -55,7 +55,11 @@ fun AppRoot(
         runCatching {
             val raw = container.secrets.get(AppContainer.KEY_PIN_RECORD) ?: return@runCatching null
             val o = org.json.JSONObject(raw)
-            com.stealthtranslate.core.security.PinRecord(o.getInt("v"), o.getString("hash"), o.getString("salt"))
+            com.stealthtranslate.core.security.PinVerifier.PinRecord(
+                saltHex = o.getString("salt"),
+                verifierHex = o.getString("verifier"),
+                iterations = o.getInt("iters"),
+            )
         }.getOrNull()
     }
     val requirePin = container.settings.getBoolean(AppContainer.KEY_PIN_ENABLED, false) && pinRecord != null
@@ -135,7 +139,7 @@ private fun PinGate(
         Spacer(modifier = Modifier.height(16.dp))
         Button(
             onClick = {
-                if (com.stealthtranslate.core.security.PinVerifier.verify(record, pin)) {
+                if (com.stealthtranslate.core.security.PinVerifier().verify(pin, record)) {
                     onUnlocked()
                 } else {
                     error = true

@@ -188,11 +188,20 @@ fun SettingsScreen(
 
     if (showPinDialog) {
         PinDialog(
-            onConfirmed = { recordJson ->
-                container.secrets.put(AppContainer.KEY_PIN_RECORD, recordJson)
-                pinEnabled = true
-                settings.putBoolean(AppContainer.KEY_PIN_ENABLED, true)
+            onConfirmed = { pin ->
                 showPinDialog = false
+                // PBKDF2 at 600k iterations — never on the main thread.
+                scope.launch {
+                    val record = withContext(Dispatchers.IO) { PinVerifier().create(pin) }
+                    val json = JSONObject()
+                        .put("salt", record.saltHex)
+                        .put("verifier", record.verifierHex)
+                        .put("iters", record.iterations)
+                        .toString()
+                    container.secrets.put(AppContainer.KEY_PIN_RECORD, json)
+                    pinEnabled = true
+                    settings.putBoolean(AppContainer.KEY_PIN_ENABLED, true)
+                }
             },
             onDismiss = { showPinDialog = false },
         )
@@ -215,8 +224,8 @@ fun SettingsScreen(
                     } else {
                         entries.takeLast(50).reversed().forEach { e ->
                             Text(
-                                "#${e.eventId.take(8)} ${e.provider} → ${e.host} · " +
-                                    if (e.blocked) "BLOQUEADA" else "permitida · ${e.outcome}",
+                                "${e.engine} · ↑${e.bytesOut} B ↓${e.bytesIn} B · " +
+                                    "${e.durationMs} ms · ${e.outcome}",
                                 style = MaterialTheme.typography.bodySmall,
                             )
                         }
@@ -260,7 +269,7 @@ private fun ToggleRow(title: String, description: String, checked: Boolean, onCh
 }
 
 @Composable
-private fun PinDialog(onConfirmed: (String) -> Unit, onDismiss: () -> Unit) {
+private fun PinDialog(onConfirmed: (pin: String) -> Unit, onDismiss: () -> Unit) {
     var first by remember { mutableStateOf("") }
     var second by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
@@ -283,10 +292,7 @@ private fun PinDialog(onConfirmed: (String) -> Unit, onDismiss: () -> Unit) {
                 when {
                     first.length < 4 -> error = "Mínimo 4 dígitos"
                     first != second -> error = "Los PIN no coinciden"
-                    else -> {
-                        val record = PinVerifier.create(first)
-                        onConfirmed(JSONObject().put("v", record.version).put("hash", record.hash).put("salt", record.salt).toString())
-                    }
+                    else -> onConfirmed(first)
                 }
             }) { Text("Guardar") }
         },
