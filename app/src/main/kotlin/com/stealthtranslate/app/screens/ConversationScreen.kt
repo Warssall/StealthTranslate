@@ -182,7 +182,7 @@ fun ConversationScreen(container: AppContainer, modifier: Modifier = Modifier) {
                     ),
                 )
                 turns = turns.dropLast(1) + Turn(text, result.text)
-                val locale = Locale.forLanguageTag(targetLang.tag)
+                val locale = Locale.forLanguageTag(targetLang.code)
                 utteranceId += 1
                 tts?.speak(result.text, locale, "utt-$utteranceId")
             } catch (e: Exception) {
