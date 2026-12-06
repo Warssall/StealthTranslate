@@ -44,12 +44,11 @@ class TranslateWidget : AppWidgetProvider() {
         fun updateAll(context: Context) {
             val manager = AppWidgetManager.getInstance(context)
             val ids = manager.getAppWidgetIds(
-                Intent(context, TranslateWidget::class.java),
+                android.content.ComponentName(context, TranslateWidget::class.java),
             )
             if (ids.isEmpty()) return
-            val provider = TranslateWidget()
             for (id in ids) {
-                provider.render(context, manager, id)
+                render(context, manager, id)
             }
         }
 

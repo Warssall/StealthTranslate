@@ -75,7 +75,7 @@ fun SettingsScreen(
         mutableStateOf(settings.getBoolean(AppContainer.KEY_PIN_ENABLED, false))
     }
     val overlayPermissionLauncher = rememberLauncherForActivityResult(
-        androidx.activity.result.contract.StartActivityForResult(),
+        androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult(),
     ) { _ ->
         if (android.provider.Settings.canDrawOverlays(context)) {
             context.startService(
