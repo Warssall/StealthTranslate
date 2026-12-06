@@ -3,6 +3,9 @@
 
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <!-- Optional floating window only; granted by the user via the system
+         overlay toggle. Not a network permission. -->
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <uses-feature android:name="android.hardware.camera" android:required="false" />
     <uses-feature android:name="android.hardware.microphone" android:required="false" />
 
@@ -41,5 +44,22 @@
                 <data android:scheme="stealthtranslate" android:host="translate" />
             </intent-filter>
         </activity>
+
+        <!-- Floating translation window (needs the overlay grant). -->
+        <service
+            android:name=".app.overlay.TranslateOverlayService"
+            android:exported="false" />
+
+        <!-- Home-screen widget: last translation, tap to open. -->
+        <receiver
+            android:name=".app.widget.TranslateWidget"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/translate_widget_info" />
+        </receiver>
     </application>
 </manifest>

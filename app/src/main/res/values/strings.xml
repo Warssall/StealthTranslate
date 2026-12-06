@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">StealthTranslate</string>
+    <string name="widget_description">Muestra la última traducción y abre la app al tocarla.</string>
 </resources>

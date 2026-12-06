@@ -86,6 +86,7 @@ fun TranslatorScreen(
     }
     val scope = rememberCoroutineScope()
     val clipboard = LocalClipboardManager.current
+    val context = androidx.compose.ui.platform.LocalContext.current
 
     suspend fun runTranslate() {
         val request = TranslationRequest(
@@ -101,6 +102,11 @@ fun TranslatorScreen(
         try {
             val result = withContext(Dispatchers.IO) { container.service.translate(request) }
             state = state.copy(busy = false, result = result)
+            com.stealthtranslate.app.widget.TranslateWidget.saveLast(
+                context,
+                request.text,
+                result.text,
+            )
             if (!container.settings.getBoolean(AppContainer.KEY_INCOGNITO, false)) {
                 withContext(Dispatchers.IO) {
                     container.history.add(

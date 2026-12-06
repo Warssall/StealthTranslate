@@ -17,6 +17,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -73,6 +74,19 @@ fun SettingsScreen(
     var pinEnabled by remember {
         mutableStateOf(settings.getBoolean(AppContainer.KEY_PIN_ENABLED, false))
     }
+    val overlayPermissionLauncher = rememberLauncherForActivityResult(
+        androidx.activity.result.contract.StartActivityForResult(),
+    ) { _ ->
+        if (android.provider.Settings.canDrawOverlays(context)) {
+            context.startService(
+                android.content.Intent(
+                    context,
+                    com.stealthtranslate.app.overlay.TranslateOverlayService::class.java,
+                ),
+            )
+        }
+    }
+
     var showPinDialog by remember { mutableStateOf(false) }
     var showLog by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
@@ -166,6 +180,28 @@ fun SettingsScreen(
                     style = MaterialTheme.typography.bodySmall,
                 )
             }
+
+            // Floating window (SYSTEM_ALERT_WINDOW is requested via system UI).
+            OutlinedButton(
+                onClick = {
+                    if (android.provider.Settings.canDrawOverlays(context)) {
+                        context.startService(
+                            android.content.Intent(
+                                context,
+                                com.stealthtranslate.app.overlay.TranslateOverlayService::class.java,
+                            ),
+                        )
+                    } else {
+                        overlayPermissionLauncher.launch(
+                            android.content.Intent(
+                                android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                                android.net.Uri.parse("package:${context.packageName}"),
+                            ),
+                        )
+                    }
+                },
+                modifier = Modifier.fillMaxWidth(),
+            ) { Text("Abrir ventana flotante") }
 
             OutlinedButton(onClick = { showLog = true }, modifier = Modifier.fillMaxWidth()) {
                 Text("Ver registro de conexiones locales")
