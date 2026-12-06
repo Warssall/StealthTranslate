@@ -12,6 +12,9 @@ concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+permissions:
+  contents: write # publish the ci-latest release with the built APKs
+
 jobs:
   jvm-tests:
     name: Pure-Kotlin tests (local-test.sh)
@@ -130,6 +133,39 @@ jobs:
           cd dist
           sha256sum *.apk > SHA256SUMS.txt
           cat SHA256SUMS.txt
+
+      - name: Verify variant guarantees + publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          AAPT="$HOME/android-sdk/build-tools/37.0.0/aapt2"
+          OFF=$(ls dist/*offline*.apk)
+          HYB=$(ls dist/*hybrid*.apk)
+          echo "offline=$OFF hybrid=$HYB"
+          if "$AAPT" dump badging "$OFF" | grep -q "android.permission.INTERNET"; then
+            echo "::error::Offline APK declares android.permission.INTERNET"
+            exit 1
+          fi
+          if ! "$AAPT" dump badging "$HYB" | grep -q "android.permission.INTERNET"; then
+            echo "::error::Hybrid APK does not declare android.permission.INTERNET"
+            exit 1
+          fi
+          for apk in "$OFF" "$HYB"; do
+            for so in libbergamot_jni libstealth_llama_jni liblept libvosk libjnidispatch; do
+              if ! unzip -l "$apk" | grep -q "$so"; then
+                echo "::error::$apk is missing native library $so"
+                exit 1
+              fi
+            done
+          done
+          echo "::notice title=SHA256SUMS::$(tr '\n' '|' < dist/SHA256SUMS.txt)"
+          gh release delete ci-latest --yes --cleanup-tag 2>/dev/null || true
+          gh release create ci-latest dist/*.apk dist/SHA256SUMS.txt \
+            --prerelease \
+            --title "CI build ${{ github.run_number }}" \
+            --notes "Automated debug build of ${{ github.sha }}. Unsigned (debug keystore): install on a test device or re-sign for distribution."
+          echo "ci-latest release published"
 
       - name: Upload APKs
         uses: actions/upload-artifact@v4
