@@ -26,7 +26,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.Modifier.Modifier
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import com.stealthtranslate.core.ui.ThemeMode
@@ -110,7 +110,7 @@ fun AppRoot(
 
 @Composable
 private fun PinGate(
-    record: com.stealthtranslate.core.security.PinRecord,
+    record: com.stealthtranslate.core.security.PinVerifier.PinRecord,
     onUnlocked: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
