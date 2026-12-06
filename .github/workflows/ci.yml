@@ -161,6 +161,7 @@ jobs:
             done
           done
           echo "::notice title=SHA256SUMS::$(tr '\n' '|' < dist/SHA256SUMS.txt)"
+          ./gradlew -q :app:dependencies --configuration offlineDebugCompileClasspath 2>/dev/null | grep -i "biometric" | head -5 | tr '\n' '|' | sed 's/^/::notice title=biometric resolved::/' || true
           gh release delete ci-latest --yes --cleanup-tag 2>/dev/null || true
           gh release create ci-latest dist/*.apk dist/SHA256SUMS.txt \
             --prerelease \

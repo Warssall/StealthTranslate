@@ -31,7 +31,7 @@ object Biometrics {
         try {
             val executor = ContextCompat.getMainExecutor(activity)
             val callback = object : BiometricPrompt.AuthenticationCallback() {
-                override fun onAuthenticationSucceeded(result: AuthenticationResult) {
+                override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
                     onSucceeded()
                 }
 
