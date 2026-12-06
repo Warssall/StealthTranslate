@@ -2,7 +2,7 @@ package com.stealthtranslate.ocr
 
 import android.content.Context
 import android.graphics.Bitmap
-import cz.adaptech.tesseract4android.TessBaseAPI
+import com.googlecode.tesseract.android.TessBaseAPI
 
 /**
  * Camera-OCR engine wrapping Tesseract4Android (spec §8).
