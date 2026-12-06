@@ -33,7 +33,7 @@ diff --git a/inference/src/translator/response_builder.cpp b/inference/src/trans
 +++ b/inference/src/translator/response_builder.cpp
 @@ -1,4 +1,5 @@
  #include "response_builder.h"
-+#include "mozilla_contract.h"
++#include "bergamot_contract.h"
  
  #include "response_options.h"
  

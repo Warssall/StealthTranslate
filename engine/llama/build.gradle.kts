@@ -22,6 +22,7 @@ android {
         }
         externalNativeBuild {
             cmake {
+                targets += "stealth_llama_jni"
                 arguments += listOf(
                     "-DCMAKE_BUILD_TYPE=Release",
                     "-DLLAMA_BUILD_APP=OFF",

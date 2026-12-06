@@ -28,6 +28,9 @@ android {
         }
         externalNativeBuild {
             cmake {
+                // Only the JNI library: the upstream tree also defines CLI and
+                // test targets that must never ship in the APK.
+                targets += "bergamot_jni"
                 arguments += listOf(
                     "-DCMAKE_BUILD_TYPE=Release",
                     "-DMOZILLA_SOURCE=${mozillaSource.absolutePath}",

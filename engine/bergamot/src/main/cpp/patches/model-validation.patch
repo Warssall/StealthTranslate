@@ -3,7 +3,7 @@ diff --git a/inference/src/translator/byte_array_util.cpp b/inference/src/transl
 +++ b/inference/src/translator/byte_array_util.cpp
 @@ -1,4 +1,6 @@
  #include "byte_array_util.h"
-+#include "mozilla_contract.h"
++#include "bergamot_contract.h"
 +#include <cstring>
  
  #include <cstdlib>
