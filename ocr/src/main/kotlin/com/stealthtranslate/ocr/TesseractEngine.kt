@@ -44,7 +44,7 @@ class TesseractEngine private constructor(
 
     fun close() {
         try {
-            tess.end()
+            tess.recycle()
         } catch (_: Exception) {
             // already freed
         }
@@ -62,11 +62,11 @@ class TesseractEngine private constructor(
             val ok = try {
                 api.init(root.absolutePath, tessCode)
             } catch (t: Throwable) {
-                api.end()
+                api.recycle()
                 return null
             }
             if (!ok) {
-                api.end()
+                api.recycle()
                 return null
             }
             try {
