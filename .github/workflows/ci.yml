@@ -7,6 +7,11 @@ on:
     branches: [main]
   workflow_dispatch:
 
+# One run per branch at a time; a newer push cancels the stale run.
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   jvm-tests:
     name: Pure-Kotlin tests (local-test.sh)
