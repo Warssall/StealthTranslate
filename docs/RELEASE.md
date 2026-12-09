@@ -4,10 +4,15 @@
 
 Cada push a la rama genera la release automática **`ci-latest`** con:
 
-- `app-offline-debug.apk` — Offline Edition (sin permiso `INTERNET`)
-- `app-hybrid-debug.apk` — Hybrid Edition (permiso `INTERNET` presente, modo
-  sin conexión por defecto)
-- `SHA256SUMS.txt`
+- `app-offline-debug.apk` — Offline Edition, debug (sin permiso `INTERNET`)
+- `app-hybrid-debug.apk` — Hybrid Edition, debug (permiso `INTERNET`
+  presente, modo sin conexión por defecto)
+- `app-offline-release-unsigned.apk` / `app-hybrid-release-unsigned.apk` —
+  mismas ediciones compiladas con **R8** (minify + shrink), **sin firmar**
+- `SHA256SUMS.txt` (los cuatro APK)
+
+Los debug van firmados con la keystore de CI (instalables al momento);
+para distribución usa los release y fírmalos (abajo).
 
 Los APK de CI están firmados con la **keystore de depuración** de GitHub
 Actions: sirven para probar en tus dispositivos, pero **no deben
