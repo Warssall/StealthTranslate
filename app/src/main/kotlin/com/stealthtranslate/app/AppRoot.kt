@@ -1,12 +1,14 @@
 package com.stealthtranslate.app
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Book
 import androidx.compose.material.icons.filled.Description
@@ -55,6 +57,7 @@ fun AppRoot(
     initialSharedText: String?,
     onThemeModeChanged: (ThemeMode) -> Unit,
     onDynamicColorChanged: (Boolean) -> Unit,
+    onAccentChanged: (String) -> Unit,
 ) {
     var dest by rememberSaveable { mutableStateOf(Dest.TRANSLATOR.name) }
     // Text handed over from the OCR tab to the translator (consumed once).
@@ -111,36 +114,44 @@ fun AppRoot(
             }
         },
     ) { padding ->
-        when (current) {
-            Dest.TRANSLATOR -> {
-                val seeded = pendingOcr ?: initialSharedText
-                androidx.compose.runtime.LaunchedEffect(Unit) { pendingOcr = null }
-                TranslatorScreen(
-                    container = container,
-                    initialSharedText = seeded,
-                    modifier = Modifier.padding(padding),
-                )
+        // Phone + tablet (spec §10): cap the content column and centre it
+        // on wide screens instead of stretching controls across the panel.
+        Box(
+            modifier = Modifier.fillMaxSize().padding(padding),
+            contentAlignment = Alignment.TopCenter,
+        ) {
+            Box(
+                modifier = Modifier
+                    .widthIn(max = 760.dp)
+                    .fillMaxSize(),
+            ) {
+                when (current) {
+                    Dest.TRANSLATOR -> {
+                        val seeded = pendingOcr ?: initialSharedText
+                        androidx.compose.runtime.LaunchedEffect(Unit) { pendingOcr = null }
+                        TranslatorScreen(
+                            container = container,
+                            initialSharedText = seeded,
+                        )
+                    }
+                    Dest.DOCUMENTS -> com.stealthtranslate.app.screens.DocumentsScreen(container)
+                    Dest.CONVERSATION -> com.stealthtranslate.app.screens.ConversationScreen(container)
+                    Dest.OCR -> com.stealthtranslate.app.screens.OcrScreen(
+                        container = container,
+                        onUseText = { text ->
+                            pendingOcr = text
+                            dest = Dest.TRANSLATOR.name
+                        },
+                    )
+                    Dest.LIBRARY -> LibraryScreen(container = container)
+                    Dest.SETTINGS -> SettingsScreen(
+                        container = container,
+                        onThemeModeChanged = onThemeModeChanged,
+                        onDynamicColorChanged = onDynamicColorChanged,
+                        onAccentChanged = onAccentChanged,
+                    )
+                }
             }
-            Dest.DOCUMENTS -> com.stealthtranslate.app.screens.DocumentsScreen(container)
-            Dest.CONVERSATION -> com.stealthtranslate.app.screens.ConversationScreen(container)
-            Dest.OCR -> com.stealthtranslate.app.screens.OcrScreen(
-                container = container,
-                onUseText = { text ->
-                    pendingOcr = text
-                    dest = Dest.TRANSLATOR.name
-                },
-                modifier = Modifier.padding(padding),
-            )
-            Dest.LIBRARY -> LibraryScreen(
-                container = container,
-                modifier = Modifier.padding(padding),
-            )
-            Dest.SETTINGS -> SettingsScreen(
-                container = container,
-                onThemeModeChanged = onThemeModeChanged,
-                onDynamicColorChanged = onDynamicColorChanged,
-                modifier = Modifier.padding(padding),
-            )
         }
     }
 }

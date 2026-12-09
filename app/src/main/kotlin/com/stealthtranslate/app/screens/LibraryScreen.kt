@@ -208,6 +208,17 @@ private fun ModelsTab(container: AppContainer) {
                                     descriptor.license,
                                 style = MaterialTheme.typography.bodySmall,
                             )
+                            val extras = listOfNotNull(
+                                descriptor.speedHint?.let { "Velocidad: $it" },
+                                descriptor.qualityHint?.let { "Calidad: $it" },
+                                descriptor.provenance.takeIf { it.isNotBlank() }?.let { "Origen: $it" },
+                            )
+                            if (extras.isNotEmpty()) {
+                                Text(
+                                    extras.joinToString(" · "),
+                                    style = MaterialTheme.typography.bodySmall,
+                                )
+                            }
                         }
                         if (installed) {
                             Text(

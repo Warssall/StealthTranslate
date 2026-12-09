@@ -1,11 +1,16 @@
 package com.stealthtranslate.app.screens
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
@@ -25,6 +30,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -45,6 +51,7 @@ fun SettingsScreen(
     container: AppContainer,
     onThemeModeChanged: (ThemeMode) -> Unit,
     onDynamicColorChanged: (Boolean) -> Unit,
+    onAccentChanged: (String) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val settings = container.settings
@@ -234,6 +241,51 @@ fun SettingsScreen(
                 dynamicColor = on
                 settings.putBoolean(AppContainer.KEY_DYNAMIC_COLOR, on)
                 onDynamicColorChanged(on)
+            }
+
+            // Custom accent (spec §10 "custom"): seed colour for the palette.
+            var accentHex by remember {
+                mutableStateOf(settings.getString(AppContainer.KEY_ACCENT, "") ?: "")
+            }
+            Text("Color de acento", style = MaterialTheme.typography.titleSmall)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                val swatches = listOf(
+                    "" to MaterialTheme.colorScheme.primary,
+                    "#4C5BD4" to androidx.compose.ui.graphics.Color(0xFF4C5BD4),
+                    "#00695C" to androidx.compose.ui.graphics.Color(0xFF00695C),
+                    "#2E7D32" to androidx.compose.ui.graphics.Color(0xFF2E7D32),
+                    "#E65100" to androidx.compose.ui.graphics.Color(0xFFE65100),
+                    "#AD1457" to androidx.compose.ui.graphics.Color(0xFFAD1457),
+                )
+                swatches.forEach { (hex, color) ->
+                    Box(
+                        modifier = Modifier
+                            .size(36.dp)
+                            .padding(3.dp)
+                            .clip(androidx.compose.foundation.shape.CircleShape)
+                            .background(color)
+                            .then(
+                                if (accentHex == hex) {
+                                    Modifier.border(
+                                        2.dp,
+                                        MaterialTheme.colorScheme.onSurface,
+                                        androidx.compose.foundation.shape.CircleShape,
+                                    )
+                                } else {
+                                    Modifier
+                                },
+                            )
+                            .clickable {
+                                accentHex = hex
+                                onAccentChanged(hex)
+                            },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        if (hex.isEmpty()) {
+                            Text("A", color = androidx.compose.ui.graphics.Color.White, style = MaterialTheme.typography.labelSmall)
+                        }
+                    }
+                }
             }
         }
 

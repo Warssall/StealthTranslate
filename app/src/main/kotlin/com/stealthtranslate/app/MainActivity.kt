@@ -42,8 +42,21 @@ class MainActivity : FragmentActivity() {
             var dynamicColor by remember {
                 mutableStateOf(settings.getBoolean(AppContainer.KEY_DYNAMIC_COLOR, true))
             }
+            var accentHex by remember {
+                mutableStateOf(settings.getString(AppContainer.KEY_ACCENT, "") ?: "")
+            }
 
-            StealthTheme(mode = themeMode, dynamic = dynamicColor) {
+            StealthTheme(
+                mode = themeMode,
+                dynamic = dynamicColor,
+                accentSeed = accentHex
+                    .takeIf { it.length == 7 && it.startsWith("#") }
+                    ?.let { hex ->
+                        androidx.compose.ui.graphics.Color(
+                            android.graphics.Color.parseColor(hex),
+                        )
+                    },
+            ) {
                 AppRoot(
                     container = container,
                     initialSharedText = sharedText,
@@ -54,6 +67,10 @@ class MainActivity : FragmentActivity() {
                     onDynamicColorChanged = { on ->
                         dynamicColor = on
                         settings.putBoolean(AppContainer.KEY_DYNAMIC_COLOR, on)
+                    },
+                    onAccentChanged = { hex ->
+                        accentHex = hex
+                        settings.putString(AppContainer.KEY_ACCENT, hex)
                     },
                 )
             }
