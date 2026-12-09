@@ -11,6 +11,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Book
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Translate
 import androidx.compose.material3.Button
@@ -43,6 +44,7 @@ private enum class Dest(val label: String, val icon: ImageVector) {
     TRANSLATOR("Traducir", Icons.Filled.Translate),
     DOCUMENTS("Docs", Icons.Filled.Description),
     CONVERSATION("Voz", Icons.Filled.Mic),
+    OCR("OCR", Icons.Filled.PhotoCamera),
     LIBRARY("Biblioteca", Icons.Filled.Book),
     SETTINGS("Ajustes", Icons.Filled.Settings),
 }
@@ -55,6 +57,8 @@ fun AppRoot(
     onDynamicColorChanged: (Boolean) -> Unit,
 ) {
     var dest by rememberSaveable { mutableStateOf(Dest.TRANSLATOR.name) }
+    // Text handed over from the OCR tab to the translator (consumed once).
+    var pendingOcr by remember { mutableStateOf<String?>(null) }
     val current = remember(dest) { Dest.valueOf(dest) }
 
     // Launch PIN gate (spec §12): verified before any content is shown.
@@ -108,13 +112,25 @@ fun AppRoot(
         },
     ) { padding ->
         when (current) {
-            Dest.TRANSLATOR -> TranslatorScreen(
-                container = container,
-                initialSharedText = initialSharedText,
-                modifier = Modifier.padding(padding),
-            )
+            Dest.TRANSLATOR -> {
+                val seeded = pendingOcr ?: initialSharedText
+                androidx.compose.runtime.LaunchedEffect(Unit) { pendingOcr = null }
+                TranslatorScreen(
+                    container = container,
+                    initialSharedText = seeded,
+                    modifier = Modifier.padding(padding),
+                )
+            }
             Dest.DOCUMENTS -> com.stealthtranslate.app.screens.DocumentsScreen(container)
             Dest.CONVERSATION -> com.stealthtranslate.app.screens.ConversationScreen(container)
+            Dest.OCR -> com.stealthtranslate.app.screens.OcrScreen(
+                container = container,
+                onUseText = { text ->
+                    pendingOcr = text
+                    dest = Dest.TRANSLATOR.name
+                },
+                modifier = Modifier.padding(padding),
+            )
             Dest.LIBRARY -> LibraryScreen(
                 container = container,
                 modifier = Modifier.padding(padding),

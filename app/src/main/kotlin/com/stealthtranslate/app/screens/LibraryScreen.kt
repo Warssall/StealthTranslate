@@ -54,7 +54,7 @@ import java.security.MessageDigest
 @Composable
 fun LibraryScreen(container: AppContainer, modifier: Modifier = Modifier) {
     var tab by remember { mutableIntStateOf(0) }
-    val tabs = listOf("Modelos", "Historial", "Glosarios")
+    val tabs = listOf("Modelos", "Historial", "Favoritos", "Glosarios")
 
     Column(modifier = modifier.fillMaxSize()) {
         TabRow(selectedTabIndex = tab) {
@@ -65,7 +65,8 @@ fun LibraryScreen(container: AppContainer, modifier: Modifier = Modifier) {
         when (tab) {
             0 -> ModelsTab(container)
             1 -> HistoryTab(container)
-            2 -> GlossariesTab(container)
+            2 -> FavoritesTab(container)
+            3 -> GlossariesTab(container)
         }
     }
 }
@@ -287,6 +288,70 @@ private fun ModelsTab(container: AppContainer) {
                 onClick = { ggufLauncher.launch(arrayOf("application/octet-stream", "*/*")) },
                 modifier = Modifier.fillMaxWidth(),
             ) { Text("Importar GGUF…") }
+
+            // LLM runtime config (spec §3): context, threads, GPU layers.
+            var ctxText by remember {
+                mutableStateOf(
+                    container.settings.getInt(AppContainer.KEY_LLM_CTX, 4096).toString(),
+                )
+            }
+            var thrText by remember {
+                mutableStateOf(
+                    container.settings.getInt(AppContainer.KEY_LLM_THREADS, 0).toString(),
+                )
+            }
+            var gpuText by remember {
+                mutableStateOf(
+                    container.settings.getInt(AppContainer.KEY_LLM_GPU_LAYERS, 0).toString(),
+                )
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = ctxText,
+                    onValueChange = { ctxText = it.filter(Char::isDigit).take(6) },
+                    label = { Text("Contexto") },
+                    singleLine = true,
+                    modifier = Modifier.weight(1f),
+                )
+                OutlinedTextField(
+                    value = thrText,
+                    onValueChange = { thrText = it.filter(Char::isDigit).take(3) },
+                    label = { Text("Hilos (0=auto)") },
+                    singleLine = true,
+                    modifier = Modifier.weight(1f),
+                )
+                OutlinedTextField(
+                    value = gpuText,
+                    onValueChange = { gpuText = it.filter(Char::isDigit).take(2) },
+                    label = { Text("Capas GPU") },
+                    singleLine = true,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+            Button(
+                onClick = {
+                    container.settings.putInt(
+                        AppContainer.KEY_LLM_CTX,
+                        (ctxText.toIntOrNull() ?: 4096).coerceIn(512, 131072),
+                    )
+                    container.settings.putInt(
+                        AppContainer.KEY_LLM_THREADS,
+                        (thrText.toIntOrNull() ?: 0).coerceIn(0, 64),
+                    )
+                    container.settings.putInt(
+                        AppContainer.KEY_LLM_GPU_LAYERS,
+                        (gpuText.toIntOrNull() ?: 0).coerceIn(0, 99),
+                    )
+                    // Reload the engine with the new config on next use.
+                    container.refreshPolicy()
+                    message = "Configuración del LLM aplicada."
+                },
+                modifier = Modifier.fillMaxWidth(),
+            ) { Text("Aplicar configuración del LLM") }
+            HintText(
+                "Capas GPU > 0 requiere un modelo con soporte Vulkan/CLB en tu " +
+                    "dispositivo; si el modelo no carga, vuelve a 0.",
+            )
         }
         message?.let { item { Text(it, color = MaterialTheme.colorScheme.primary) } }
     }
@@ -356,6 +421,58 @@ private fun HistoryTab(container: AppContainer) {
                                     }
                                 }) { Text("Guardar") }
                             }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/* ------------------------------------------------------------- Favoritos */
+
+@Composable
+private fun FavoritesTab(container: AppContainer) {
+    val scope = rememberCoroutineScope()
+    var entries by remember { mutableStateOf(emptyList<com.stealthtranslate.core.data.FavoriteEntry>()) }
+    var loaded by remember { mutableStateOf(false) }
+    androidx.compose.runtime.LaunchedEffect(loaded) {
+        if (!loaded) {
+            entries = withContext(Dispatchers.IO) {
+                runCatching { container.favorites.all() }.getOrDefault(emptyList())
+            }
+            loaded = true
+        }
+    }
+
+    Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
+        Text(
+            "Guardadas desde el historial",
+            style = MaterialTheme.typography.bodySmall,
+            modifier = Modifier.padding(bottom = 8.dp),
+        )
+        if (entries.isEmpty()) {
+            EmptyState("Sin favoritos todavía. Guarda traducciones desde la pestaña Historial.")
+        } else {
+            LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(entries, key = { it.id }) { e ->
+                    Card(modifier = Modifier.fillMaxWidth()) {
+                        Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    "${e.sourceCode} → ${e.targetCode}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                TextButton(onClick = {
+                                    scope.launch {
+                                        withContext(Dispatchers.IO) { container.favorites.remove(e.id) }
+                                    }
+                                    entries = entries.filterNot { it.id == e.id }
+                                }) { Text("Quitar") }
+                            }
+                            Text(e.input, style = MaterialTheme.typography.bodySmall, maxLines = 2)
+                            Text(e.output, style = MaterialTheme.typography.bodyMedium, maxLines = 4)
                         }
                     }
                 }

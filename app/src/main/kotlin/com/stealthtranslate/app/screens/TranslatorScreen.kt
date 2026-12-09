@@ -18,6 +18,7 @@ import androidx.compose.material.icons.filled.Send
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
@@ -28,6 +29,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -62,6 +64,8 @@ private data class TranslatorUiState(
     val target: Language = defaultTarget(),
     val style: TranslationStyle = TranslationStyle.STANDARD,
     val engine: EngineChoice = EngineChoice.AUTO,
+    val glossaryId: String? = null,
+    val customInstructions: String = "",
     val busy: Boolean = false,
     val result: TranslationResult? = null,
     val error: String? = null,
@@ -88,6 +92,34 @@ fun TranslatorScreen(
     val clipboard = LocalClipboardManager.current
     val context = androidx.compose.ui.platform.LocalContext.current
 
+    val glossaries = remember {
+        runCatching { container.glossaries.all() }.getOrDefault(emptyList())
+    }
+
+    // System TTS for the result (spec §9): created on first use, stopped on exit.
+    var tts by remember { mutableStateOf<com.stealthtranslate.speech.SystemTts?>(null) }
+    androidx.compose.runtime.DisposableEffect(Unit) {
+        onDispose { tts?.stop() }
+    }
+    fun speak(text: String) {
+        val engine = tts ?: com.stealthtranslate.speech.SystemTts(
+            context,
+            object : com.stealthtranslate.speech.SystemTts.Listener {
+                override fun onReady() {}
+                override fun onEngineMissing() {
+                    state = state.copy(error = "Sin motor TTS en el dispositivo")
+                }
+                override fun onUtteranceDone(utteranceId: String) {}
+                override fun onUtteranceError(utteranceId: String) {}
+            },
+        ).also { tts = it }
+        engine.speak(
+            text,
+            java.util.Locale.forLanguageTag(state.target.code),
+            "translator-result-${System.currentTimeMillis()}",
+        )
+    }
+
     suspend fun runTranslate() {
         val request = TranslationRequest(
             text = state.text,
@@ -95,8 +127,8 @@ fun TranslatorScreen(
             target = state.target,
             engine = state.engine,
             style = state.style,
-            customInstructions = "",
-            glossaryId = null,
+            customInstructions = state.customInstructions,
+            glossaryId = state.glossaryId,
         )
         state = state.copy(busy = true, error = null, result = null, saved = false)
         try {
@@ -170,6 +202,38 @@ fun TranslatorScreen(
             onSelect = { state = state.copy(style = it) },
         )
 
+        GlossaryDropdown(
+            selectedId = state.glossaryId,
+            glossaries = glossaries,
+            onSelect = { state = state.copy(glossaryId = it) },
+        )
+
+        var showInstructions by remember { mutableStateOf(state.customInstructions.isNotEmpty()) }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                "Instrucciones personalizadas",
+                style = MaterialTheme.typography.labelLarge,
+                modifier = Modifier.weight(1f),
+            )
+            TextButton(onClick = { showInstructions = !showInstructions }) {
+                Text(if (showInstructions) "Ocultar" else "Añadir")
+            }
+        }
+        if (showInstructions) {
+            OutlinedTextField(
+                value = state.customInstructions,
+                onValueChange = { state = state.copy(customInstructions = it) },
+                modifier = Modifier.fillMaxWidth(),
+                label = { Text("Ej.: usa un tono formal, no cambies los números") },
+                minLines = 2,
+                enabled = !state.busy,
+            )
+        }
+
         EngineChoiceRow(
             selected = state.engine,
             remoteAllowed = container.isHybrid &&
@@ -236,6 +300,7 @@ fun TranslatorScreen(
                     clipboard.setText(AnnotatedString(result.text))
                     state = state.copy(saved = true)
                 },
+                onSpeak = { speak(result.text) },
             )
         }
 
@@ -349,7 +414,7 @@ private fun EngineChoiceRow(
 }
 
 @Composable
-private fun ResultCard(result: TranslationResult, onCopy: () -> Unit) {
+private fun ResultCard(result: TranslationResult, onCopy: () -> Unit, onSpeak: () -> Unit) {
     val clipboard = LocalClipboardManager.current
     val context = androidx.compose.ui.platform.LocalContext.current
     SectionCard(title = "Resultado") {
@@ -364,6 +429,9 @@ private fun ResultCard(result: TranslationResult, onCopy: () -> Unit) {
                 onCopy()
             }) {
                 Icon(Icons.Filled.ContentCopy, contentDescription = "Copiar")
+            }
+            IconButton(onClick = onSpeak) {
+                Icon(Icons.Filled.VolumeUp, contentDescription = "Escuchar")
             }
             IconButton(onClick = {
                 val send = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
@@ -390,5 +458,42 @@ private fun ResultCard(result: TranslationResult, onCopy: () -> Unit) {
             add("${result.durationMs} ms · ${result.wordCount} palabras")
         }
         warnings.forEach { Text(it, style = MaterialTheme.typography.bodySmall) }
+    }
+}
+
+
+@Composable
+private fun GlossaryDropdown(
+    selectedId: String?,
+    glossaries: List<com.stealthtranslate.core.domain.Glossary>,
+    onSelect: (String?) -> Unit,
+) {
+    var open by remember { mutableStateOf(false) }
+    val current = glossaries.firstOrNull { it.id == selectedId }
+    Box {
+        OutlinedTextField(
+            value = current?.name ?: "Sin glosario",
+            onValueChange = {},
+            readOnly = true,
+            label = { Text("Glosario") },
+            trailingIcon = {
+                IconButton(onClick = { open = true }) {
+                    Icon(Icons.Filled.ArrowDropDown, contentDescription = "Abrir lista")
+                }
+            },
+            modifier = Modifier.fillMaxWidth(),
+        )
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            DropdownMenuItem(
+                text = { Text("Sin glosario") },
+                onClick = { onSelect(null); open = false },
+            )
+            glossaries.forEach { g ->
+                DropdownMenuItem(
+                    text = { Text("${g.name} (${g.sourceLanguage.code}→${g.targetLanguage.code})") },
+                    onClick = { onSelect(g.id); open = false },
+                )
+            }
+        }
     }
 }

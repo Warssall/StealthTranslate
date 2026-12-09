@@ -91,6 +91,9 @@ publica los APK + `SHA256SUMS.txt` en la release `ci-latest`.
 - [`docs/LIMITACIONES.md`](docs/LIMITACIONES.md) — límites conocidos (honesto)
 - [`docs/SBOM.md`](docs/SBOM.md) — inventario de dependencias y licencias
 - [`docs/RELEASE.md`](docs/RELEASE.md) — compilar y firmar para distribución
+- [`docs/MODELOS.md`](docs/MODELOS.md) — catálogo de32 rutas NMT + demás modelos
+- [`docs/SEGURIDAD.md`](docs/SEGURIDAD.md) — auditoría de seguridad
+- [`docs/DECISIONES.md`](docs/DECISIONES.md) — min-SDK, rendimiento, por qué sin ONNX
 
 ## Privacidad (resumen)
 

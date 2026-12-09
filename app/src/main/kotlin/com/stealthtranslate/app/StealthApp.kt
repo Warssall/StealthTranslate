@@ -58,21 +58,40 @@ class AppContainer(context: Context) {
     @Volatile
     private var llamaPath: String? = null
 
+    /** Cache key includes the config so edits reload the engine. */
+    private var llamaKey: String? = null
+
     val llama: LlamaEngine?
         get() {
-            val path = settings.getString("llm_active_path", "") ?: ""
+            val path = settings.getString(KEY_LLM_PATH, "") ?: ""
             if (path.isBlank()) {
-                llamaCache = null
-                llamaPath = null
+                synchronized(this) {
+                    llamaCache?.close()
+                    llamaCache = null
+                    llamaPath = null
+                    llamaKey = null
+                }
                 return null
             }
             val f = File(path)
             if (!f.isFile || f.length() <= 0L) return null
+            val ctx = settings.getInt(KEY_LLM_CTX, 4096).coerceIn(512, 131_072)
+            val threads = settings.getInt(KEY_LLM_THREADS, 0)
+            val gpu = settings.getInt(KEY_LLM_GPU_LAYERS, 0).coerceIn(0, 99)
+            val key = "$path|$ctx|$threads|$gpu"
             synchronized(this) {
-                if (llamaPath != path || llamaCache == null) {
+                if (llamaKey != key || llamaCache == null) {
                     llamaCache?.close()
-                    llamaCache = LlamaEngine(f)
+                    llamaCache = LlamaEngine(
+                        f,
+                        LlamaEngine.Config(
+                            contextSize = ctx,
+                            threads = if (threads > 0) threads else LlamaEngine.Config().threads,
+                            gpuLayers = gpu,
+                        ),
+                    )
                     llamaPath = path
+                    llamaKey = key
                 }
                 return llamaCache
             }
@@ -166,6 +185,9 @@ class AppContainer(context: Context) {
         const val KEY_REMOTE_KEY = "remote_key"
         const val KEY_REMOTE_ENABLED = "remote_enabled"
         const val KEY_LLM_PATH = "llm_active_path"
+        const val KEY_LLM_CTX = "llm_context_size"
+        const val KEY_LLM_THREADS = "llm_threads"
+        const val KEY_LLM_GPU_LAYERS = "llm_gpu_layers"
     }
 }
 
