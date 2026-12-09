@@ -30,6 +30,26 @@
 - Pruebas de regresión del núcleo en JVM (~117 checks, <30 s) para
   iterar sin compilar Android.
 
+## Arquitectura de estado (sin capa ViewModel)
+
+La spec menciona MVVM. Tras revisarlo, las pantallas usan **estado
+inmutable por pantalla** (`data class XxxUiState` + `remember`/
+`rememberSaveable` + funciones `suspend` en el contenedor), el patrón
+equivalente en Compose puro:
+
+- Cada pantalla ya separa **modelo de estado**, **eventos** y **efectos**
+  (los efectos de red/IO viven en `AppContainer`/servicios, no en la UI).
+- Añadir `ViewModel` por pantalla habría sido una capa de ceremonia sin
+  cambiar el ciclo de vida real: la app es single-activity, sin
+  rotaciones complejas que necesiten sobrevivir a `onDestroy` (el estado
+  de navegación ya usa `rememberSaveable`).
+- Se eliminó la dependencia `lifecycle-viewmodel-compose` por no usarse
+  (nada de dependencias muertas en el APK).
+
+Si la app crece con flujos multi-pantalla, el punto de migración natural
+es envolver el estado de cada pantalla en un `ViewModel` sin tocar los
+motores ni el dominio.
+
 ## Por qué NO se usó ONNX Runtime Mobile
 
 La spec sugería ONNX Runtime Mobile como opción de inferencia. Tras

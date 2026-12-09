@@ -23,7 +23,6 @@ Apache-2.0, MPL-2.0 o BSD-compatible (detalle por componente).
 | `androidx.core:core-ktx` | 1.17.0 | Apache-2.0 | Compatibilidad |
 | `androidx.activity:activity-compose` | 1.12.4 | Apache-2.0 | Activity + Compose |
 | `androidx.lifecycle:lifecycle-runtime-compose` | 2.10.0 | Apache-2.0 | Ciclo de vida |
-| `androidx.lifecycle:lifecycle-viewmodel-compose` | 2.10.0 | Apache-2.0 | ViewModel |
 | `androidx.datastore:datastore-preferences` | 1.2.1 | Apache-2.0 | Preferencias |
 | `androidx.biometric:biometric` | 1.1.0 | Apache-2.0 | Desbloqueo biométrico |
 | `androidx.appcompat:appcompat` | 1.7.0 | Apache-2.0 | Tema base |

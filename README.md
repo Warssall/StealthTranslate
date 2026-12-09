@@ -64,7 +64,7 @@ app                                                                 ← UI Compo
 ```
 
 - Kotlin · Coroutines · Jetpack Compose · Material 3 · Clean
-  Architecture · MVVM
+  Architecture · estado por pantalla (ver `docs/DECISIONES.md`)
 - NDK/JNI para Bergamot y llama.cpp (submódulo pineado a `v1.1.1`)
 - Sin KSP/Room/Hilt: DI manual, persistencia en ficheros JSON atómicos
 

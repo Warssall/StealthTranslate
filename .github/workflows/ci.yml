@@ -114,7 +114,8 @@ jobs:
             :core:model:test :core:json:test :core:langdetect:test \
             :core:domain:test :core:text:test :core:security:test :core:data:test \
             :engine:router:test :engine:remote:test :modelmanager:test :documents:test \
-            assembleOfflineDebug assembleHybridDebug > /tmp/gradle.log 2>&1
+            assembleOfflineDebug assembleHybridDebug \
+            assembleOfflineRelease assembleHybridRelease > /tmp/gradle.log 2>&1
           rc=$?
           set -e
           tail -60 /tmp/gradle.log
@@ -141,18 +142,24 @@ jobs:
         run: |
           set -euo pipefail
           AAPT="$HOME/android-sdk/build-tools/37.0.0/aapt2"
-          OFF=$(ls dist/*offline*.apk)
-          HYB=$(ls dist/*hybrid*.apk)
-          echo "offline=$OFF hybrid=$HYB"
-          if "$AAPT" dump badging "$OFF" | grep -q "android.permission.INTERNET"; then
-            echo "::error::Offline APK declares android.permission.INTERNET"
-            exit 1
-          fi
-          if ! "$AAPT" dump badging "$HYB" | grep -q "android.permission.INTERNET"; then
-            echo "::error::Hybrid APK does not declare android.permission.INTERNET"
-            exit 1
-          fi
-          for apk in "$OFF" "$HYB"; do
+          OFF=$(ls dist/app-offline-debug.apk)
+          HYB=$(ls dist/app-hybrid-debug.apk)
+          OFF_R=$(ls dist/app-offline-release-unsigned.apk)
+          HYB_R=$(ls dist/app-hybrid-release-unsigned.apk)
+          echo "offline=$OFF hybrid=$HYB release=$OFF_R $HYB_R"
+          for apk in "$OFF" "$OFF_R"; do
+            if "$AAPT" dump badging "$apk" | grep -q "android.permission.INTERNET"; then
+              echo "::error::Offline APK declares android.permission.INTERNET: $apk"
+              exit 1
+            fi
+          done
+          for apk in "$HYB" "$HYB_R"; do
+            if ! "$AAPT" dump badging "$apk" | grep -q "android.permission.INTERNET"; then
+              echo "::error::Hybrid APK does not declare android.permission.INTERNET: $apk"
+              exit 1
+            fi
+          done
+          for apk in "$OFF" "$HYB" "$OFF_R" "$HYB_R"; do
             for so in libbergamot_jni libstealth_llama_jni liblept libvosk libjnidispatch; do
               if ! unzip -l "$apk" | grep -q "$so"; then
                 echo "::error::$apk is missing native library $so"
@@ -166,7 +173,7 @@ jobs:
           gh release create ci-latest dist/*.apk dist/SHA256SUMS.txt \
             --prerelease \
             --title "CI build ${{ github.run_number }}" \
-            --notes "Automated debug build of ${{ github.sha }}. Unsigned (debug keystore): install on a test device or re-sign for distribution."
+            --notes "Automated build of ${{ github.sha }}. Debug APKs are signed with the CI debug keystore (installable as-is); release APKs are unsigned — sign them with your key before distribution (docs/RELEASE.md)."
           echo "ci-latest release published"
 
       - name: Upload APKs
