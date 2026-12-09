@@ -1,0 +1,2 @@
+-keep class cz.adaptech.tesseract4android.** { *; }
+-keep class com.stealthtranslate.ocr.** { *; }

@@ -1,0 +1,192 @@
+name: CI
+
+on:
+  push:
+    branches: [main, "arena/**"]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+# One run per branch at a time; a newer push cancels the stale run.
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: write # publish the ci-latest release with the built APKs
+
+jobs:
+  jvm-tests:
+    name: Pure-Kotlin tests (local-test.sh)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Install Kotlin compiler 2.2.20
+        run: |
+          curl -fsSL -o /tmp/kotlin.zip \
+            https://github.com/JetBrains/kotlin/releases/download/v2.2.20/kotlin-compiler-2.2.20.zip
+          unzip -q /tmp/kotlin.zip -d "$HOME/kotlin"
+          curl -fsSL -o "$HOME/kotlin/kotlinc/lib/kotlinx-coroutines-core-jvm.jar" \
+            https://repo1.maven.org/maven2/org/jetbrains/kotlinx/kotlinx-coroutines-core-jvm/1.10.2/kotlinx-coroutines-core-jvm-1.10.2.jar
+          echo "KOTLINC=$HOME/kotlin/kotlinc/bin/kotlinc" >> "$GITHUB_ENV"
+
+      - name: Run pure-module test suite
+        run: |
+          set +e
+          bash ./scripts/local-test.sh > /tmp/jvm.log 2>&1
+          rc=$?
+          set -e
+          tail -40 /tmp/jvm.log
+          if [ "$rc" -ne 0 ]; then
+            echo "::error title=jvm-tests::local-test.sh failed rc=$rc :: $(tail -c 1800 /tmp/jvm.log | tr '\n' '|')"
+            exit "$rc"
+          fi
+
+  android-build:
+    name: Android build (Offline + Hybrid APKs)
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          submodules: recursive
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Android SDK (cmdline-tools)
+        run: |
+          ANDROID_HOME="$HOME/android-sdk"
+          mkdir -p "$ANDROID_HOME/cmdline-tools"
+          curl -fsSL -o /tmp/cmdtools.zip \
+            https://dl.google.com/android/repository/commandlinetools-linux-13114758_latest.zip
+          unzip -q /tmp/cmdtools.zip -d "$ANDROID_HOME/cmdline-tools"
+          mv "$ANDROID_HOME/cmdline-tools/cmdline-tools" "$ANDROID_HOME/cmdline-tools/latest"
+          echo "ANDROID_HOME=$ANDROID_HOME" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$ANDROID_HOME" >> "$GITHUB_ENV"
+          echo "$ANDROID_HOME/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+
+      - name: Install pinned SDK packages, NDK and CMake
+        run: |
+          yes | sdkmanager --licenses >/dev/null 2>&1 || true
+          sdkmanager --list 2>/dev/null | grep -m5 "platforms;android-37" || echo "::notice title=list::android-37 NOT present in sdkmanager --list"
+          failed=0
+          for pkg in "platforms;android-37.2" "build-tools;36.0.0" "build-tools;37.0.0" "ndk;29.0.13113456" "cmake;3.31.6"; do
+            echo ">> installing $pkg"
+            rc=0
+            sdkmanager "$pkg" > "/tmp/sdkpkg.log" 2>&1 || rc=$?
+            if [ "$rc" -ne 0 ]; then
+              echo "::error title=sdk-$pkg::rc=$rc :: LOG=$(tr '\r\n' '||' < /tmp/sdkpkg.log | head -c 4000)"
+              failed=1
+            fi
+          done
+          sdkmanager --list_installed || true
+          exit "$failed"
+
+      - name: Remove host Fortran compiler (never needed; probes break CMake)
+        run: sudo apt-get -y remove 'gfortran*' 2>/dev/null || true
+
+      - name: Prepare Mozilla Bergamot native sources
+        run: |
+          set +e
+          bash -x scripts/prepare-native.sh > /tmp/prepare.log 2>&1
+          rc=$?
+          set -e
+          tail -40 /tmp/prepare.log
+          if [ "$rc" -ne 0 ]; then
+            echo "::error title=prepare-native::prepare-native.sh failed rc=$rc :: $(tail -c 1800 /tmp/prepare.log | tr '\n' '|')"
+            exit "$rc"
+          fi
+
+      - name: Gradle build (unit tests + both flavor APKs)
+        run: |
+          set +e
+          ./gradlew --no-daemon \
+            :core:model:test :core:json:test :core:langdetect:test \
+            :core:domain:test :core:text:test :core:security:test :core:data:test \
+            :engine:router:test :engine:remote:test :modelmanager:test :documents:test \
+            assembleOfflineDebug assembleHybridDebug \
+            assembleOfflineRelease assembleHybridRelease > /tmp/gradle.log 2>&1
+          rc=$?
+          set -e
+          tail -60 /tmp/gradle.log
+          if [ "$rc" -ne 0 ]; then
+            ERRS=$(grep -E "CMake Error|error:|Error while executing|^e: |What went wrong|Execution failed|Caused by|Could not find|Could not resolve|minCompileSdk|requires" /tmp/gradle.log | head -50 | tr '\n' '|')
+            AAR=$(grep -A14 "checkOfflineDebugAarMetadata" /tmp/gradle.log | head -40 | tr '\n' '|')
+            CTX=$(grep -n -B3 -A10 "CMake Error" /tmp/gradle.log | head -80 | tr '\n' '|')
+            echo "::error title=gradle::rc=$rc :: AAR=$AAR :: $ERRS :: CTX=$CTX :: $(tail -c 1000 /tmp/gradle.log | tr '\n' '|')"
+            exit "$rc"
+          fi
+
+      - name: Collect APKs and SHA-256 hashes
+        run: |
+          mkdir -p dist
+          find app/build/outputs/apk -name "*.apk" -exec cp {} dist/ \;
+          cd dist
+          sha256sum *.apk > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Verify variant guarantees + publish release
+        if: github.event_name == 'push' # one publisher: PR-sync runs must not race the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          AAPT="$HOME/android-sdk/build-tools/37.0.0/aapt2"
+          OFF=$(ls dist/app-offline-debug.apk)
+          HYB=$(ls dist/app-hybrid-debug.apk)
+          OFF_R=$(ls dist/app-offline-release-unsigned.apk)
+          HYB_R=$(ls dist/app-hybrid-release-unsigned.apk)
+          echo "offline=$OFF hybrid=$HYB release=$OFF_R $HYB_R"
+          for apk in "$OFF" "$OFF_R"; do
+            if "$AAPT" dump badging "$apk" | grep -q "android.permission.INTERNET"; then
+              echo "::error::Offline APK declares android.permission.INTERNET: $apk"
+              exit 1
+            fi
+          done
+          for apk in "$HYB" "$HYB_R"; do
+            if ! "$AAPT" dump badging "$apk" | grep -q "android.permission.INTERNET"; then
+              echo "::error::Hybrid APK does not declare android.permission.INTERNET: $apk"
+              exit 1
+            fi
+          done
+          for apk in "$OFF" "$HYB" "$OFF_R" "$HYB_R"; do
+            for so in libbergamot_jni libstealth_llama_jni liblept libvosk libjnidispatch; do
+              if ! unzip -l "$apk" | grep -q "$so"; then
+                echo "::error::$apk is missing native library $so"
+                exit 1
+              fi
+            done
+          done
+          echo "::notice title=SHA256SUMS::$(tr '\n' '|' < dist/SHA256SUMS.txt)"
+          ./gradlew -q :app:dependencies --configuration offlineDebugCompileClasspath 2>/dev/null | grep -i "biometric" | head -5 | tr '\n' '|' | sed 's/^/::notice title=biometric resolved::/' || true
+          gh release delete ci-latest --yes --cleanup-tag 2>/dev/null || true
+          gh release create ci-latest dist/*.apk dist/SHA256SUMS.txt \
+            --prerelease \
+            --title "CI build ${{ github.run_number }}" \
+            --notes "Automated build of ${{ github.sha }}. Debug APKs are signed with the CI debug keystore (installable as-is); release APKs are unsigned — sign them with your key before distribution (docs/RELEASE.md)."
+          echo "ci-latest release published"
+
+      - name: Upload APKs
+        uses: actions/upload-artifact@v4
+        with:
+          name: stealthtranslate-apks
+          path: dist/
+          if-no-files-found: error
+
+      - name: Upload test reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-test-reports
+          path: "**/build/reports/tests/"
+          if-no-files-found: ignore
